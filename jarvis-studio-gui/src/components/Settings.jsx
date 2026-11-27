@@ -355,6 +355,7 @@ export default function Settings({
   const [wakeSensitivity, setWakeSensitivity] = useState(
     normalizeWakeSensitivity(sysInfo.wake_sensitivity),
   );
+  const [speechLang, setSpeechLang] = useState(sysInfo.speech_language || "en");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [autoSwitch, setAutoSwitch] = useState(sysInfo.auto_switch_models !== false);
@@ -475,6 +476,7 @@ export default function Settings({
     cfg.auto_switch_models = autoSwitch;
     if (IS_MOBILE) cfg.wake_word = wakeWordOn;
     if (IS_MOBILE) cfg.wake_sensitivity = wakeSensitivity;
+    if (IS_MOBILE) cfg.speech_language = speechLang;
     if (IS_MOBILE) {
       cfg.pc_commands = pcCommands;
       cfg.wa_mode = waMode;
@@ -971,6 +973,22 @@ export default function Settings({
               <p className="sp-desc">
                 Higher catches quieter speech but can trigger more often. Lower is stricter.
                 Default: 60. Applies when you save changes.
+              </p>
+            </Field>
+            <Field label="Voice & chat language">
+              <select
+                className="sp-input"
+                aria-label="Voice and chat language"
+                value={speechLang}
+                onChange={(e) => setSpeechLang(e.target.value)}
+              >
+                <option value="en">English</option>
+                <option value="hinglish">English + Hinglish (Romanized)</option>
+                <option value="hi">Hindi (हिन्दी)</option>
+              </select>
+              <p className="sp-desc">
+                In Hinglish mode, JARVIS understands English and Hindi/Hinglish and replies in the
+                same language using Roman script.
               </p>
             </Field>
             <div className="sp-field">

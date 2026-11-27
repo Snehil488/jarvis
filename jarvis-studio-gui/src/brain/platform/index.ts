@@ -32,7 +32,7 @@ export const readEcosystemHealth = () => phoneJson<NativeHealth>("health_status"
 export const exportDiagnostics = (diagnosticsJson: string) => phoneInvoke("health_export", { diagnosticsJson });
 
 export interface TextToSpeech {
-  speak(text: string): Promise<void>;
+  speak(text: string, opts?: { lang?: string }): Promise<void>;
   stop(): Promise<void>;
 }
 

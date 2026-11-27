@@ -24,9 +24,9 @@ function synth(): SpeechSynthesis | null {
 // Native Android TextToSpeech (via tauri-plugin-phone). Android System WebView does
 // NOT implement window.speechSynthesis, so on-device this is the ONLY way to actually
 // produce audio. Returns false if the plugin call fails (then we fall back to synth).
-async function nativeSpeak(text: string): Promise<boolean> {
+async function nativeSpeak(text: string, lang = ""): Promise<boolean> {
   try {
-    await invoke("plugin:phone|speak", { text });
+    await invoke("plugin:phone|speak", { text, lang });
     return true;
   } catch {
     return false;
@@ -78,26 +78,33 @@ export function ttsAvailable(): boolean {
   }
 }
 
-/** Prefer a natural English voice when several are installed. */
-function pickVoice(s: SpeechSynthesis): SpeechSynthesisVoice | null {
+/** Prefer a natural voice matching the requested language (or English by default). */
+function pickVoice(s: SpeechSynthesis, lang = ""): SpeechSynthesisVoice | null {
   const voices = s.getVoices();
   if (!voices.length) return null;
+  const preferred =
+    lang === "hi"
+      ? voices.filter((v) => /^hi(-|_|$)/i.test(v.lang))
+      : lang === "hinglish"
+        ? voices.filter((v) => /^en(-|_)in$/i.test(v.lang))
+        : [];
   const en = voices.filter((v) => /^en(-|_|$)/i.test(v.lang));
-  const pool = en.length ? en : voices;
+  const pool = preferred.length ? preferred : en.length ? en : voices;
   return pool.find((v) => /natural|google|neural|enhanced/i.test(v.name)) ?? pool[0];
 }
 
 export const webSpeechTTS: TextToSpeech = {
-  async speak(text: string): Promise<void> {
+  async speak(text: string, opts?: { lang?: string }): Promise<void> {
     // The transcript can contain **bold** and other readable Markdown. Passing
     // it through unchanged makes Android literally say "asterisk asterisk".
     const clean = stripMarkdownForSpeech(text);
     if (!clean) return;
+    const lang = opts?.lang || "";
 
     // On-device: speak through native Android TextToSpeech (the WebView has no
     // speechSynthesis). Hold "speaking" for an estimated duration, interruptible.
     if (inTauri()) {
-      const ok = await nativeSpeak(clean);
+      const ok = await nativeSpeak(clean, lang);
       if (ok) {
         await new Promise<void>((resolve) => {
           let settled = false;
@@ -137,7 +144,7 @@ export const webSpeechTTS: TextToSpeech = {
       try {
         s.cancel(); // never overlap with a previous utterance
         const u = new SpeechSynthesisUtterance(clean);
-        const v = pickVoice(s);
+        const v = pickVoice(s, lang);
         if (v) u.voice = v;
         u.rate = 1.0;
         u.pitch = 1.0;

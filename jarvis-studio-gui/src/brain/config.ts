@@ -4,6 +4,8 @@
 
 import type { ProviderTier } from "./types";
 
+export type SpeechLanguage = "en" | "hinglish" | "hi";
+
 export interface BrainConfig {
   tier: ProviderTier;
   model: string;
@@ -40,6 +42,8 @@ export interface BrainConfig {
   vertexRegion?: string;
   /** Shorter, chattier replies (conversation mode). */
   conversationMode?: boolean;
+  /** Preferred voice/chat language: "en" (default), "hinglish" (Romanized), or "hi" (Devanagari). */
+  language?: SpeechLanguage;
   /** Mirror agenda items into the phone's real calendar. Default on (undefined is
    *  treated as on); writing to someone's actual calendar is outward-facing, so it
    *  gets an explicit off switch rather than being unconditional. */

@@ -156,6 +156,7 @@ internal class CloseAppArgs {
 @InvokeArg
 internal class SpeakArgs {
     var text: String = ""
+    var lang: String = ""
 }
 
 @InvokeArg
@@ -549,6 +550,8 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingSpeak: String? = null
+    private var pendingSpeakLang: String = ""
+    private var activeTtsLocaleKey: String = ""
 
     // True while an utterance is actually sounding. The engine has no
     // language-agnostic "duration" API, so JS previously held its "speaking" HUD
@@ -576,9 +579,15 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         tts = TextToSpeech(activity) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
-                configureTtsVoice()
-                pendingSpeak?.let { speakNow(it) }
+                val queued = pendingSpeak
+                val queuedLang = pendingSpeakLang
                 pendingSpeak = null
+                pendingSpeakLang = ""
+                if (queued != null) {
+                    speakNow(queued, queuedLang)
+                } else {
+                    configureTtsVoice(Locale.UK)
+                }
             }
         }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -601,37 +610,60 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         })
     }
 
-    /** Calmer, lower-pitched British male voice — closer to desktop JARVIS. */
-    private fun configureTtsVoice() {
+    private fun resolveTtsLocale(text: String, lang: String): Locale {
+        if (text.any { it in '\u0900'..'\u097F' }) return Locale("hi", "IN")
+        return when (lang.lowercase(Locale.ROOT)) {
+            "hi", "hi-in" -> Locale("hi", "IN")
+            "hinglish", "en-in" -> Locale("en", "IN")
+            else -> Locale.UK
+        }
+    }
+
+    /** Pick the best installed voice for the requested locale, defaulting to British male JARVIS. */
+    private fun configureTtsVoice(target: Locale = Locale.UK) {
         val engine = tts ?: return
+        val key = "${target.language}_${target.country}"
+        if (key == activeTtsLocaleKey) return
         try {
-            engine.language = Locale.UK
+            val avail = engine.isLanguageAvailable(target)
+            val chosen = if (avail >= TextToSpeech.LANG_AVAILABLE) target else Locale.UK
+            activeTtsLocaleKey = "${chosen.language}_${chosen.country}"
+            engine.language = chosen
             engine.setSpeechRate(0.92f)
             engine.setPitch(0.86f)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 val voices = engine.voices ?: return
-                val en = voices.filter { v ->
-                    val lang = v.locale?.language ?: ""
-                    lang == "en" || lang.startsWith("en")
+                val langMatched = voices.filter { v ->
+                    (v.locale?.language ?: "").equals(chosen.language, ignoreCase = true)
                 }
-                val pool = if (en.isNotEmpty()) en else voices.toList()
-                val picked = pool.firstOrNull { v ->
-                    val n = v.name.lowercase()
-                    (n.contains("male") || n.contains("daniel") || n.contains("david") || n.contains("ryan"))
-                        && !n.contains("female")
-                } ?: pool.firstOrNull { v ->
-                    val n = v.name.lowercase()
-                    n.contains("network") || n.contains("neural") || n.contains("enhanced")
-                } ?: pool.firstOrNull { v ->
-                    (v.locale?.country ?: "").equals("GB", ignoreCase = true)
-                } ?: pool.firstOrNull()
+                val countryMatched = langMatched.filter { v ->
+                    chosen.country.isEmpty() ||
+                        (v.locale?.country ?: "").equals(chosen.country, ignoreCase = true)
+                }
+                val pool = when {
+                    countryMatched.isNotEmpty() -> countryMatched
+                    langMatched.isNotEmpty() -> langMatched
+                    else -> voices.toList()
+                }
+                val picked =
+                    (if (chosen == Locale.UK) {
+                        pool.firstOrNull { v ->
+                            val n = v.name.lowercase()
+                            (n.contains("male") || n.contains("daniel") || n.contains("david") || n.contains("ryan")) &&
+                                !n.contains("female")
+                        }
+                    } else null) ?: pool.firstOrNull { v ->
+                        val n = v.name.lowercase()
+                        n.contains("network") || n.contains("neural") || n.contains("enhanced")
+                    } ?: pool.firstOrNull()
                 if (picked != null) engine.voice = picked
             }
         } catch (_: Exception) {
         }
     }
 
-    private fun speakNow(text: String) {
+    private fun speakNow(text: String, lang: String = "") {
+        configureTtsVoice(resolveTtsLocale(text, lang))
         // QUEUE_FLUSH so a fresh reply (or a rapid double-greeting) replaces the last.
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
     }
@@ -640,12 +672,18 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     fun speak(invoke: Invoke) {
         val args = invoke.parseArgs(SpeakArgs::class.java)
         val text = args.text.trim()
+        val lang = args.lang.trim()
         if (text.isEmpty()) {
             invoke.resolve(result(true, "nothing to say"))
             return
         }
         ensureTts()
-        if (ttsReady) speakNow(text) else pendingSpeak = text
+        if (ttsReady) {
+            speakNow(text, lang)
+        } else {
+            pendingSpeak = text
+            pendingSpeakLang = lang
+        }
         invoke.resolve(result(true, "speaking"))
     }
 

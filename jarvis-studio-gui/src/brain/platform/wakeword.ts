@@ -75,6 +75,7 @@ export interface WakeWordOpts {
   groqKey?: string;
   vertexSaJson?: string; // not used to transcribe (that's in `transcribe`) — only to
   // compute the config signature so syncWakeWord() knows when to restart the engine.
+  language?: string;
   /** `prompt: ""` asks for no vocabulary prompt (the wake check needs an unbiased ear). */
   transcribe?: (blob: Blob, o?: { prompt?: string }) => Promise<string>;
   isBusy: () => boolean;
@@ -384,7 +385,7 @@ let currentSig: string | null = null;
 
 /** Cheap, non-secret signature of the config that would change the engine. */
 function sigOf(opts: WakeWordOpts): string {
-  const s = `${opts.groqKey || ""} ${opts.vertexSaJson || ""}`;
+  const s = `${opts.groqKey || ""} ${opts.vertexSaJson || ""} ${opts.language || ""}`;
   let h = 5381;
   for (let i = 0; i < s.length; i += 1) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return String(h >>> 0);

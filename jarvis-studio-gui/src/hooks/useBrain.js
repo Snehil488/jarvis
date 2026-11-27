@@ -54,7 +54,7 @@ import { RemoteScreen } from "../brain/remote/webrtcScreen";
 import { invoke } from "@tauri-apps/api/core";
 import { authenticate, checkStatus } from "@tauri-apps/plugin-biometric";
 import { webSpeechTTS } from "../brain/platform/webspeech";
-import { MicRecorder, transcribe } from "../brain/platform/stt";
+import { MicRecorder, normalizeSpeechLanguage, transcribe } from "../brain/platform/stt";
 import {
   normalizeWakeSensitivity,
   setWakeSensitivity,
@@ -272,6 +272,7 @@ function toBrainConfig(stored) {
   return {
     ...cfg,
     conversationMode: Boolean(stored.conversationMode),
+    language: normalizeSpeechLanguage(stored.language),
     // Absent means on: mirroring is the default, opting out is the deliberate act.
     calendarSync: stored.calendarSync !== false,
     // Same convention — falling back to a working model is the default.
@@ -1488,6 +1489,7 @@ export function useBrain() {
       provider_mode: cfg.providerScope || "auto",
       wake_word: stored.wakeWord !== false,
       wake_sensitivity: normalizeWakeSensitivity(stored.wakeSensitivity),
+      speech_language: normalizeSpeechLanguage(stored.language),
       auto_switch_models: stored.autoSwitchModels !== false,
       tts: "android",
       platform: "android",
@@ -1567,7 +1569,12 @@ export function useBrain() {
         await chat.finish(spoken);
       }
       try {
-        if (!mutedRef.current && spoken) { setStatus("speaking"); await webSpeechTTS.speak(spoken); }
+        if (!mutedRef.current && spoken) {
+          setStatus("speaking");
+          await webSpeechTTS.speak(spoken, {
+            lang: normalizeSpeechLanguage(storedRef.current.language),
+          });
+        }
       } finally { busyRef.current = false; setStatus("idle"); }
     }, [beginChat],
   );
@@ -1926,6 +1933,9 @@ export function useBrain() {
         if (typeof cfg.wa_allowed === "string") next.waAllowed = cfg.wa_allowed.slice(0, 1_000);
         if (typeof cfg.wake_word === "boolean") next.wakeWord = cfg.wake_word;
         if (wakeSensitivity !== undefined) next.wakeSensitivity = wakeSensitivity;
+        if (cfg.speech_language !== undefined) {
+          next.language = normalizeSpeechLanguage(cfg.speech_language);
+        }
         if (typeof cfg.auto_switch_models === "boolean")
           next.autoSwitchModels = cfg.auto_switch_models;
         saveStored(next);
@@ -2293,6 +2303,7 @@ export function useBrain() {
       const text = await transcribe(blob, {
         groqKey: stored.groqKey,
         vertexSaJson: stored.vertexSaJson,
+        language: normalizeSpeechLanguage(stored.language),
       });
       if (text) {
         await sendMessage(text); // appends the user bubble + asks the brain
@@ -2303,7 +2314,7 @@ export function useBrain() {
       pushWarning("Transcription failed: " + (e?.message || e));
       setStatus("idle");
     }
-  }, [stored.groqKey, stored.vertexSaJson, sendMessage, pushWarning]);
+  }, [stored.groqKey, stored.vertexSaJson, stored.language, sendMessage, pushWarning]);
 
   // startListen's auto-send timer needs finishListen, which is defined after it.
   useEffect(() => {
@@ -2341,12 +2352,15 @@ export function useBrain() {
     // mid-flight, so start_wake_word never dispatched). syncWakeWord() is idempotent
     // by config signature — calling it every render is fine — and turns the engine
     // off itself when the toggle/keys go away (opts=null below).
+    const speechLanguage = normalizeSpeechLanguage(stored.language);
     const wanted =
       alwaysOn && (groqKey || saJson)
         ? {
             groqKey,
             vertexSaJson: saJson,
-            transcribe: (blob, o) => transcribe(blob, { groqKey, vertexSaJson: saJson, ...o }),
+            language: speechLanguage,
+            transcribe: (blob, o) =>
+              transcribe(blob, { groqKey, vertexSaJson: saJson, language: speechLanguage, ...o }),
             isBusy: () => busyRef.current || listeningRef.current,
             onStatus: (s) => {
               if (s === "listening") setStatus("listening");
@@ -2362,7 +2376,7 @@ export function useBrain() {
         : null;
     syncWakeWord(wanted);
     return undefined; // singleton owns lifecycle across re-renders — no teardown here
-  }, [alwaysOn, stored.groqKey, stored.vertexSaJson, sendMessage, pushWarning]);
+  }, [alwaysOn, stored.groqKey, stored.vertexSaJson, stored.language, sendMessage, pushWarning]);
 
   // Speak a line via device TTS (unless muted). Used by the greeting + anywhere we
   // talk outside the sendMessage flow. Never gets the status stuck.
@@ -2370,7 +2384,9 @@ export function useBrain() {
     if (mutedRef.current || !text) return;
     try {
       setStatus("speaking");
-      await webSpeechTTS.speak(text);
+      await webSpeechTTS.speak(text, {
+        lang: normalizeSpeechLanguage(storedRef.current.language),
+      });
     } finally {
       if (!busyRef.current && !listeningRef.current) setStatus("idle");
     }
