@@ -39,11 +39,18 @@ const POLL_STUCK_MS = 3000; // a poll unanswered this long is presumed dropped
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const DEFAULT_WAKE_SENSITIVITY = 60;
+export const DEFAULT_WAKE_RANGE = 50;
 
 export function normalizeWakeSensitivity(level: unknown): number {
   return typeof level === "number" && Number.isFinite(level)
     ? Math.max(0, Math.min(100, Math.round(level)))
     : DEFAULT_WAKE_SENSITIVITY;
+}
+
+export function normalizeWakeRange(level: unknown): number {
+  return typeof level === "number" && Number.isFinite(level)
+    ? Math.max(0, Math.min(100, Math.round(level)))
+    : DEFAULT_WAKE_RANGE;
 }
 
 /** Native preferences apply to the running listener and survive service/app restarts. */
@@ -55,6 +62,17 @@ export async function setWakeSensitivity(level: number): Promise<void> {
   );
   if (response?.ok !== true) {
     throw new Error(response?.summary || "Could not save wake word sensitivity.");
+  }
+}
+
+export async function setWakeRange(level: number): Promise<void> {
+  if (!inTauri()) return;
+  const response = await invoke<{ ok: boolean; summary: string }>(
+    "plugin:phone|set_wake_range",
+    { level: normalizeWakeRange(level) },
+  );
+  if (response?.ok !== true) {
+    throw new Error(response?.summary || "Could not save wake word mic range.");
   }
 }
 

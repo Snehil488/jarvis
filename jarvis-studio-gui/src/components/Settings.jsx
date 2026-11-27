@@ -8,7 +8,7 @@ import {
 } from "../brain/platform";
 import { modelClassFor } from "../brain/modelPolicy";
 import * as quota from "../brain/quota";
-import { normalizeWakeSensitivity } from "../brain/platform/wakeword";
+import { normalizeWakeRange, normalizeWakeSensitivity } from "../brain/platform/wakeword";
 import {
   loadSkills,
   parseSkillFile,
@@ -355,6 +355,7 @@ export default function Settings({
   const [wakeSensitivity, setWakeSensitivity] = useState(
     normalizeWakeSensitivity(sysInfo.wake_sensitivity),
   );
+  const [wakeRange, setWakeRange] = useState(normalizeWakeRange(sysInfo.wake_range));
   const [speechLang, setSpeechLang] = useState(sysInfo.speech_language || "en");
   const [autoStopSec, setAutoStopSec] = useState(sysInfo.auto_stop_silence_sec ?? 2);
   const [voicePreset, setVoicePreset] = useState(sysInfo.voice_preset || "device");
@@ -478,6 +479,7 @@ export default function Settings({
     cfg.auto_switch_models = autoSwitch;
     if (IS_MOBILE) cfg.wake_word = wakeWordOn;
     if (IS_MOBILE) cfg.wake_sensitivity = wakeSensitivity;
+    if (IS_MOBILE) cfg.wake_range = wakeRange;
     if (IS_MOBILE) cfg.speech_language = speechLang;
     if (IS_MOBILE) cfg.auto_stop_silence_sec = autoStopSec;
     if (IS_MOBILE) cfg.voice_preset = voicePreset;
@@ -977,6 +979,23 @@ export default function Settings({
               <p className="sp-desc">
                 Higher catches quieter speech but can trigger more often. Lower is stricter.
                 Default: 60. Applies when you save changes.
+              </p>
+            </Field>
+            <Field label={`Wake word mic range: ${wakeRange}`}>
+              <input
+                aria-label="Wake word mic range"
+                type="range"
+                min="0"
+                max="100"
+                step="10"
+                value={wakeRange}
+                onChange={(event) => setWakeRange(Number(event.target.value))}
+                disabled={!wakeWordOn}
+                style={{ width: "100%" }}
+              />
+              <p className="sp-desc">
+                Boosts microphone pickup for speaking from farther away (uses far-field voice
+                recognition). Default: 50. Applies when you save changes.
               </p>
             </Field>
             <Field

@@ -23,6 +23,7 @@ const COMMANDS: &[&str] = &[
     "open_url",
     "set_volume",
     "set_wake_sensitivity",
+    "set_wake_range",
     "read_clipboard",
     "open_system_settings",
     "open_accessibility_settings",

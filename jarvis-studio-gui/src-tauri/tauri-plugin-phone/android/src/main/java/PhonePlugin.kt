@@ -2091,6 +2091,15 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun setWakeRange(invoke: Invoke) {
+        val args = invoke.parseArgs(VolumeArgs::class.java)
+        val level = WakeSensitivity.normalize(args.level)
+        val saved = WakeWordManager.setMicRange(activity.applicationContext, level)
+        invoke.resolve(result(saved, if (saved) "Wake word mic range set to $level."
+            else "Could not save wake word mic range. Please try again."))
+    }
+
+    @Command
     fun readClipboard(invoke: Invoke) {
         val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = cm.primaryClip

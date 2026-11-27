@@ -61,7 +61,9 @@ import {
   transcribe,
 } from "../brain/platform/stt";
 import {
+  normalizeWakeRange,
   normalizeWakeSensitivity,
+  setWakeRange,
   setWakeSensitivity,
   syncWakeWord,
 } from "../brain/platform/wakeword";
@@ -1494,6 +1496,7 @@ export function useBrain() {
       provider_mode: cfg.providerScope || "auto",
       wake_word: stored.wakeWord !== false,
       wake_sensitivity: normalizeWakeSensitivity(stored.wakeSensitivity),
+      wake_range: normalizeWakeRange(stored.wakeRange),
       speech_language: normalizeSpeechLanguage(stored.language),
       auto_stop_silence_sec: normalizeAutoStopSec(stored.autoStopSilenceSec),
       voice_preset: stored.voicePreset === "jarvis" || stored.voicePreset === "friday" ? stored.voicePreset : "device",
@@ -1918,6 +1921,18 @@ export function useBrain() {
           pushWarning(`Wake word: ${error?.message || String(error)}`);
         }
       }
+      let wakeRange;
+      let rangeFailed = false;
+      if (typeof cfg.wake_range === "number") {
+        try {
+          wakeRange = normalizeWakeRange(cfg.wake_range);
+          await setWakeRange(wakeRange);
+        } catch (error) {
+          wakeRange = undefined;
+          rangeFailed = true;
+          pushWarning(`Wake word: ${error?.message || String(error)}`);
+        }
+      }
 
       setStored((prev) => {
         const next = { ...prev };
@@ -1941,6 +1956,7 @@ export function useBrain() {
         if (typeof cfg.wa_allowed === "string") next.waAllowed = cfg.wa_allowed.slice(0, 1_000);
         if (typeof cfg.wake_word === "boolean") next.wakeWord = cfg.wake_word;
         if (wakeSensitivity !== undefined) next.wakeSensitivity = wakeSensitivity;
+        if (wakeRange !== undefined) next.wakeRange = wakeRange;
         if (cfg.speech_language !== undefined) {
           next.language = normalizeSpeechLanguage(cfg.speech_language);
         }
@@ -1963,7 +1979,7 @@ export function useBrain() {
       if (failedSecrets.length) {
         pushWarning(`Could not update secure credentials for: ${failedSecrets.join(", ")}.`);
       }
-      return failedSecrets.length === 0 && !sensitivityFailed;
+      return failedSecrets.length === 0 && !sensitivityFailed && !rangeFailed;
     },
     [pushWarning, secretsReady],
   );

@@ -114,6 +114,7 @@ phone_command!(close_app(name: String) -> ActionResponse, CloseAppRequest);
 phone_command!(open_url(url: String) -> ActionResponse, OpenUrlRequest);
 phone_command!(set_volume(level: i32) -> ActionResponse, VolumeRequest);
 phone_command!(set_wake_sensitivity(level: i32) -> ActionResponse, VolumeRequest);
+phone_command!(set_wake_range(level: i32) -> ActionResponse, VolumeRequest);
 phone_command!(read_clipboard() -> ActionResponse);
 phone_command!(open_system_settings(target: String) -> ActionResponse, SystemSettingsRequest);
 phone_command!(open_accessibility_settings() -> ActionResponse);

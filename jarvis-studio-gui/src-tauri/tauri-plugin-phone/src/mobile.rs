@@ -69,6 +69,7 @@ impl<R: Runtime> Phone<R> {
     mobile_command!(open_url(payload: OpenUrlRequest) -> ActionResponse, "openUrl");
     mobile_command!(set_volume(payload: VolumeRequest) -> ActionResponse, "setVolume");
     mobile_command!(set_wake_sensitivity(payload: VolumeRequest) -> ActionResponse, "setWakeSensitivity");
+    mobile_command!(set_wake_range(payload: VolumeRequest) -> ActionResponse, "setWakeRange");
     mobile_command!(read_clipboard() -> ActionResponse, "readClipboard");
     mobile_command!(open_system_settings(payload: SystemSettingsRequest) -> ActionResponse, "openSystemSettings");
     mobile_command!(open_accessibility_settings() -> ActionResponse, "openAccessibilitySettings");

@@ -3,6 +3,7 @@ package com.jarvis.phone
 /** Slider policy shared by the listener and its native command. */
 internal object WakeSensitivity {
     const val DEFAULT_LEVEL = 60
+    const val DEFAULT_RANGE = 50
 
     fun normalize(level: Int): Int = level.coerceIn(0, 100)
 
@@ -15,4 +16,7 @@ internal object WakeSensitivity {
             0.35f - 0.17f * (value - DEFAULT_LEVEL) / (100 - DEFAULT_LEVEL)
         }
     }
+
+    /** Software mic gain (1.0x–4.0x) for far-field wake-word pickup. */
+    fun gainForRange(level: Int): Float = 1.0f + 3.0f * (normalize(level) / 100f)
 }

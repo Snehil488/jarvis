@@ -59,6 +59,7 @@ class WakeWordManager(
         // check in wakeword.ts is what rejects those.
         private const val PREFS = "jarvis_wake"
         private const val KEY_SENSITIVITY = "sensitivity"
+        private const val KEY_RANGE = "mic_range"
 
         fun setSensitivity(context: Context, level: Int): Boolean {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -67,10 +68,29 @@ class WakeWordManager(
             return prefs.edit().putInt(KEY_SENSITIVITY, normalized).commit()
         }
 
+        fun setMicRange(context: Context, level: Int): Boolean {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val normalized = WakeSensitivity.normalize(level)
+            if (prefs.getInt(KEY_RANGE, WakeSensitivity.DEFAULT_RANGE) == normalized) return true
+            return prefs.edit().putInt(KEY_RANGE, normalized).commit()
+        }
+
         private fun threshold(context: Context): Float = WakeSensitivity.thresholdFor(
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getInt(KEY_SENSITIVITY, WakeSensitivity.DEFAULT_LEVEL),
         )
+
+        private fun micGain(context: Context): Float = WakeSensitivity.gainForRange(
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getInt(KEY_RANGE, WakeSensitivity.DEFAULT_RANGE),
+        )
+
+        private fun applyGain(chunk: ShortArray, gain: Float): ShortArray {
+            if (gain <= 1.01f) return chunk
+            return ShortArray(chunk.size) { i ->
+                (chunk[i] * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+        }
         private const val COOLDOWN_MS = 3_000L
         /** 3 s of history: "Hey Jarvis" plus room for a slow speaker. */
         private const val PRE_ROLL_SAMPLES = SAMPLE_RATE * 3
@@ -145,7 +165,8 @@ class WakeWordManager(
                 // re-open the microphone for as long as we're running.
                 while (isActive) {
                     try {
-                        mic().collect { chunk ->
+                        mic().collect { rawChunk ->
+                            val chunk = applyGain(rawChunk, micGain(context))
                             ring.write(chunk)
                             val now = System.currentTimeMillis()
                             val loud = noise.loud(chunk)
@@ -188,7 +209,7 @@ class WakeWordManager(
     private fun mic(): Flow<ShortArray> = flow {
         val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
