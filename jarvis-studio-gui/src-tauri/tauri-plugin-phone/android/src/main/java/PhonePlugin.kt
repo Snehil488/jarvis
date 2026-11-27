@@ -619,44 +619,73 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /** Pick the best installed voice for the requested locale, defaulting to British male JARVIS. */
+    /**
+     * Pick the best installed voice for the requested locale.
+     *
+     * English uses the original proven logic (filter by "en", prefer male British)
+     * which works reliably on both Samsung TTS and Google TTS. Hindi/Indian English
+     * use a separate path that falls back to English when no matching voice exists.
+     */
     private fun configureTtsVoice(target: Locale = Locale.UK) {
         val engine = tts ?: return
         val key = "${target.language}_${target.country}"
         if (key == activeTtsLocaleKey) return
         try {
-            val avail = engine.isLanguageAvailable(target)
-            val chosen = if (avail >= TextToSpeech.LANG_AVAILABLE) target else Locale.UK
-            activeTtsLocaleKey = "${chosen.language}_${chosen.country}"
-            engine.language = chosen
             engine.setSpeechRate(0.92f)
             engine.setPitch(0.86f)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                val voices = engine.voices ?: return
-                val langMatched = voices.filter { v ->
-                    (v.locale?.language ?: "").equals(chosen.language, ignoreCase = true)
-                }
-                val countryMatched = langMatched.filter { v ->
-                    chosen.country.isEmpty() ||
-                        (v.locale?.country ?: "").equals(chosen.country, ignoreCase = true)
-                }
-                val pool = when {
-                    countryMatched.isNotEmpty() -> countryMatched
-                    langMatched.isNotEmpty() -> langMatched
-                    else -> voices.toList()
-                }
-                val picked =
-                    (if (chosen == Locale.UK) {
-                        pool.firstOrNull { v ->
+
+            if (target.language == "en" && target.country != "IN") {
+                // ── English (UK) path: original proven logic ──
+                engine.language = Locale.UK
+                activeTtsLocaleKey = "en_GB"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    val voices = engine.voices ?: return
+                    val en = voices.filter { v ->
+                        val lang = v.locale?.language ?: ""
+                        lang == "en" || lang.startsWith("en")
+                    }
+                    if (en.isNotEmpty()) {
+                        val picked = en.firstOrNull { v ->
                             val n = v.name.lowercase()
                             (n.contains("male") || n.contains("daniel") || n.contains("david") || n.contains("ryan")) &&
                                 !n.contains("female")
+                        } ?: en.firstOrNull { v ->
+                            val n = v.name.lowercase()
+                            n.contains("network") || n.contains("neural") || n.contains("enhanced")
+                        } ?: en.firstOrNull { v ->
+                            (v.locale?.country ?: "").equals("GB", ignoreCase = true)
+                        } ?: en.firstOrNull()
+                        if (picked != null) engine.voice = picked
+                    }
+                }
+            } else {
+                // ── Indian English (Hinglish) / Hindi path ──
+                val avail = engine.isLanguageAvailable(target)
+                if (avail >= TextToSpeech.LANG_AVAILABLE) {
+                    engine.language = target
+                    activeTtsLocaleKey = key
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        val voices = engine.voices ?: return
+                        val langMatched = voices.filter { v ->
+                            (v.locale?.language ?: "").equals(target.language, ignoreCase = true)
                         }
-                    } else null) ?: pool.firstOrNull { v ->
-                        val n = v.name.lowercase()
-                        n.contains("network") || n.contains("neural") || n.contains("enhanced")
-                    } ?: pool.firstOrNull()
-                if (picked != null) engine.voice = picked
+                        val countryMatched = langMatched.filter { v ->
+                            target.country.isEmpty() ||
+                                (v.locale?.country ?: "").equals(target.country, ignoreCase = true)
+                        }
+                        val pool = if (countryMatched.isNotEmpty()) countryMatched else langMatched
+                        if (pool.isNotEmpty()) {
+                            val picked = pool.firstOrNull { v ->
+                                val n = v.name.lowercase()
+                                n.contains("network") || n.contains("neural") || n.contains("enhanced")
+                            } ?: pool.firstOrNull()
+                            if (picked != null) engine.voice = picked
+                        }
+                    }
+                } else {
+                    // Requested language not installed — fall back to English (UK)
+                    configureTtsVoice(Locale.UK)
+                }
             }
         } catch (_: Exception) {
         }
