@@ -24,9 +24,9 @@ function synth(): SpeechSynthesis | null {
 // Native Android TextToSpeech (via tauri-plugin-phone). Android System WebView does
 // NOT implement window.speechSynthesis, so on-device this is the ONLY way to actually
 // produce audio. Returns false if the plugin call fails (then we fall back to synth).
-async function nativeSpeak(text: string, lang = ""): Promise<boolean> {
+async function nativeSpeak(text: string, lang = "", voice = ""): Promise<boolean> {
   try {
-    await invoke("plugin:phone|speak", { text, lang });
+    await invoke("plugin:phone|speak", { text, lang, voice });
     return true;
   } catch {
     return false;
@@ -94,17 +94,18 @@ function pickVoice(s: SpeechSynthesis, lang = ""): SpeechSynthesisVoice | null {
 }
 
 export const webSpeechTTS: TextToSpeech = {
-  async speak(text: string, opts?: { lang?: string }): Promise<void> {
+  async speak(text: string, opts?: { lang?: string; voice?: string }): Promise<void> {
     // The transcript can contain **bold** and other readable Markdown. Passing
     // it through unchanged makes Android literally say "asterisk asterisk".
     const clean = stripMarkdownForSpeech(text);
     if (!clean) return;
     const lang = opts?.lang || "";
+    const voice = opts?.voice || "";
 
     // On-device: speak through native Android TextToSpeech (the WebView has no
     // speechSynthesis). Hold "speaking" for an estimated duration, interruptible.
     if (inTauri()) {
-      const ok = await nativeSpeak(clean, lang);
+      const ok = await nativeSpeak(clean, lang, voice);
       if (ok) {
         await new Promise<void>((resolve) => {
           let settled = false;

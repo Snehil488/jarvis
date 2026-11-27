@@ -16,6 +16,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -157,6 +158,7 @@ internal class CloseAppArgs {
 internal class SpeakArgs {
     var text: String = ""
     var lang: String = ""
+    var voice: String = ""
 }
 
 @InvokeArg
@@ -552,6 +554,8 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     private var pendingSpeak: String? = null
     private var pendingSpeakLang: String = ""
     private var activeTtsLocaleKey: String = ""
+    private var mediaPlayer: MediaPlayer? = null
+    private val speakGen = java.util.concurrent.atomic.AtomicLong(0L)
 
     // True while an utterance is actually sounding. The engine has no
     // language-agnostic "duration" API, so JS previously held its "speaking" HUD
@@ -696,15 +700,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
     }
 
-    @Command
-    fun speak(invoke: Invoke) {
-        val args = invoke.parseArgs(SpeakArgs::class.java)
-        val text = args.text.trim()
-        val lang = args.lang.trim()
-        if (text.isEmpty()) {
-            invoke.resolve(result(true, "nothing to say"))
-            return
-        }
+    private fun speakWithAndroidTts(text: String, lang: String) {
         ensureTts()
         if (ttsReady) {
             speakNow(text, lang)
@@ -712,11 +708,90 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
             pendingSpeak = text
             pendingSpeakLang = lang
         }
+    }
+
+    private fun stopMediaPlayer() {
+        val mp = mediaPlayer ?: return
+        mediaPlayer = null
+        try {
+            if (mp.isPlaying) mp.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            mp.release()
+        } catch (_: Exception) {
+        }
+    }
+
+    @Command
+    fun speak(invoke: Invoke) {
+        val args = invoke.parseArgs(SpeakArgs::class.java)
+        val text = args.text.trim()
+        val lang = args.lang.trim()
+        val voice = args.voice.trim()
+        if (text.isEmpty()) {
+            invoke.resolve(result(true, "nothing to say"))
+            return
+        }
+        val gen = speakGen.incrementAndGet()
+        stopMediaPlayer()
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+
+        val edgeVoice = EdgeTtsClient.voiceIdForPreset(voice)
+        val hasDevanagari = text.any { it in '\u0900'..'\u097F' }
+        if (edgeVoice != null && !hasDevanagari) {
+            speaking = true
+            Thread {
+                val file = EdgeTtsClient.synthesizeToFile(activity.cacheDir, text, edgeVoice)
+                if (speakGen.get() != gen) return@Thread
+                if (file == null) {
+                    activity.runOnUiThread {
+                        if (speakGen.get() == gen) speakWithAndroidTts(text, lang)
+                    }
+                    return@Thread
+                }
+                activity.runOnUiThread {
+                    if (speakGen.get() != gen) return@runOnUiThread
+                    try {
+                        stopMediaPlayer()
+                        val mp = MediaPlayer().apply {
+                            setDataSource(file.absolutePath)
+                            setOnCompletionListener {
+                                if (speakGen.get() == gen) speaking = false
+                                stopMediaPlayer()
+                            }
+                            setOnErrorListener { _, _, _ ->
+                                if (speakGen.get() == gen) {
+                                    stopMediaPlayer()
+                                    speakWithAndroidTts(text, lang)
+                                }
+                                true
+                            }
+                            prepare()
+                            start()
+                        }
+                        mediaPlayer = mp
+                    } catch (_: Exception) {
+                        stopMediaPlayer()
+                        speakWithAndroidTts(text, lang)
+                    }
+                }
+            }.start()
+            invoke.resolve(result(true, "speaking"))
+            return
+        }
+
+        speakWithAndroidTts(text, lang)
         invoke.resolve(result(true, "speaking"))
     }
 
     @Command
     fun stopSpeaking(invoke: Invoke) {
+        speakGen.incrementAndGet()
+        stopMediaPlayer()
         pendingSpeak = null
         speaking = false
         try {

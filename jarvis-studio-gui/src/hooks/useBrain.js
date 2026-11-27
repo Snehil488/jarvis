@@ -1490,6 +1490,7 @@ export function useBrain() {
       wake_word: stored.wakeWord !== false,
       wake_sensitivity: normalizeWakeSensitivity(stored.wakeSensitivity),
       speech_language: normalizeSpeechLanguage(stored.language),
+      voice_preset: stored.voicePreset === "jarvis" || stored.voicePreset === "friday" ? stored.voicePreset : "device",
       auto_switch_models: stored.autoSwitchModels !== false,
       tts: "android",
       platform: "android",
@@ -1573,6 +1574,7 @@ export function useBrain() {
           setStatus("speaking");
           await webSpeechTTS.speak(spoken, {
             lang: normalizeSpeechLanguage(storedRef.current.language),
+            voice: storedRef.current.voicePreset || "device",
           });
         }
       } finally { busyRef.current = false; setStatus("idle"); }
@@ -1935,6 +1937,9 @@ export function useBrain() {
         if (wakeSensitivity !== undefined) next.wakeSensitivity = wakeSensitivity;
         if (cfg.speech_language !== undefined) {
           next.language = normalizeSpeechLanguage(cfg.speech_language);
+        }
+        if (cfg.voice_preset === "device" || cfg.voice_preset === "jarvis" || cfg.voice_preset === "friday") {
+          next.voicePreset = cfg.voice_preset;
         }
         if (typeof cfg.auto_switch_models === "boolean")
           next.autoSwitchModels = cfg.auto_switch_models;
@@ -2386,6 +2391,7 @@ export function useBrain() {
       setStatus("speaking");
       await webSpeechTTS.speak(text, {
         lang: normalizeSpeechLanguage(storedRef.current.language),
+        voice: storedRef.current.voicePreset || "device",
       });
     } finally {
       if (!busyRef.current && !listeningRef.current) setStatus("idle");

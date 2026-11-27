@@ -356,6 +356,7 @@ export default function Settings({
     normalizeWakeSensitivity(sysInfo.wake_sensitivity),
   );
   const [speechLang, setSpeechLang] = useState(sysInfo.speech_language || "en");
+  const [voicePreset, setVoicePreset] = useState(sysInfo.voice_preset || "device");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [autoSwitch, setAutoSwitch] = useState(sysInfo.auto_switch_models !== false);
@@ -477,6 +478,7 @@ export default function Settings({
     if (IS_MOBILE) cfg.wake_word = wakeWordOn;
     if (IS_MOBILE) cfg.wake_sensitivity = wakeSensitivity;
     if (IS_MOBILE) cfg.speech_language = speechLang;
+    if (IS_MOBILE) cfg.voice_preset = voicePreset;
     if (IS_MOBILE) {
       cfg.pc_commands = pcCommands;
       cfg.wa_mode = waMode;
@@ -973,6 +975,22 @@ export default function Settings({
               <p className="sp-desc">
                 Higher catches quieter speech but can trigger more often. Lower is stricter.
                 Default: 60. Applies when you save changes.
+              </p>
+            </Field>
+            <Field label="Voice">
+              <select
+                className="sp-input"
+                aria-label="Voice preset"
+                value={voicePreset}
+                onChange={(e) => setVoicePreset(e.target.value)}
+              >
+                <option value="device">Device Default (Offline)</option>
+                <option value="jarvis">Jarvis (British Male)</option>
+                <option value="friday">Friday (Irish Female)</option>
+              </select>
+              <p className="sp-desc">
+                Jarvis and Friday use Microsoft neural voices for English and fall back to device
+                TTS when offline or speaking Hindi.
               </p>
             </Field>
             <Field label="Voice & chat language">
