@@ -280,6 +280,7 @@ function toBrainConfig(stored) {
     ...cfg,
     conversationMode: Boolean(stored.conversationMode),
     language: normalizeSpeechLanguage(stored.language),
+    skipPhoneApprovals: Boolean(stored.skipPhoneApprovals),
     // Absent means on: mirroring is the default, opting out is the deliberate act.
     calendarSync: stored.calendarSync !== false,
     // Same convention — falling back to a working model is the default.
@@ -1514,6 +1515,7 @@ export function useBrain() {
       allowed_dirs: [],
       calendar_sync: stored.calendarSync !== false,
       pc_commands: stored.pcCommands !== false,
+      skip_phone_approvals: Boolean(stored.skipPhoneApprovals),
       agent_mode: stored.agentMode === true,
       wa_mode: WA_MODES.has(stored.waMode) ? stored.waMode : "off",
       wa_allowed: typeof stored.waAllowed === "string" ? stored.waAllowed : "",
@@ -1949,6 +1951,9 @@ export function useBrain() {
           next.conversationMode = cfg.conversation_mode;
         if (typeof cfg.calendar_sync === "boolean") next.calendarSync = cfg.calendar_sync;
         if (typeof cfg.pc_commands === "boolean") next.pcCommands = cfg.pc_commands;
+        if (typeof cfg.skip_phone_approvals === "boolean") {
+          next.skipPhoneApprovals = cfg.skip_phone_approvals;
+        }
         if (typeof cfg.agent_mode === "boolean") next.agentMode = cfg.agent_mode;
         if (typeof cfg.ecosystem_beta === "boolean") next.ecosystemBeta = cfg.ecosystem_beta;
         if (cfg.update_channel === "stable" || cfg.update_channel === "beta") next.updateChannel = cfg.update_channel;

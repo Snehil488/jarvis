@@ -849,12 +849,14 @@ async function runPhone(deps: DispatchDeps, goal: string, stayInApp = false): Pr
   // needs it (an external side effect — send, share, post, call); we ask now, while
   // the user is still looking at JARVIS and has just said what they want.
   const routesJson = JSON.stringify(routes);
+  const skipApprovals = Boolean(deps.config.skipPhoneApprovals);
   let started = await phone.operatorStart({
     taskId,
     goal: g,
     consent: false,
     routesJson,
     stayInApp,
+    skipApprovals,
   });
   if (started.needsConsent) {
     const decision = deps.authorizePhoneAction
@@ -874,7 +876,14 @@ async function runPhone(deps: DispatchDeps, goal: string, stayInApp = false): Pr
         error: "approval_denied",
       });
     }
-    started = await phone.operatorStart({ taskId, goal: g, consent: true, routesJson, stayInApp });
+    started = await phone.operatorStart({
+      taskId,
+      goal: g,
+      consent: true,
+      routesJson,
+      stayInApp,
+      skipApprovals,
+    });
   }
   // A lost start acknowledgement must not mark a potentially running task failed.
   // Poll the existing task identity; never submit a second operator_start.

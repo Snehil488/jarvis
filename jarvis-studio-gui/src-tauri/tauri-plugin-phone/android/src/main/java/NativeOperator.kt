@@ -144,6 +144,7 @@ object NativeOperator {
         preAuthorizedR2: Boolean,
         routes: List<RouteSpec>,
         stayInApp: Boolean = false,
+        skipAllApprovals: Boolean = false,
     ): String? {
         if (isRunning()) return "Another phone task is already running."
         val run = Run(taskId)
@@ -177,6 +178,7 @@ object NativeOperator {
                     taskId = taskId,
                     goal = goal,
                     preAuthorizedR2 = preAuthorizedR2,
+                    skipAllApprovals = skipAllApprovals,
                     selfPackage = app.packageName,
                     onStep = { line, ok ->
                         run.steps += JSONObject().put("line", line).put("ok", ok)

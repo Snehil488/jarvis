@@ -58,6 +58,8 @@ export interface BrainConfig {
    * a truthful "it's rate-limited" instead of quietly downgrading.
    */
   autoSwitchModels?: boolean;
+  /** Skip R2/R3 approval prompts in the Android phone operator (power-user toggle). */
+  skipPhoneApprovals?: boolean;
   /** Service Account JSON (Vertex AI on mobile). */
   vertexServiceAccountJson?: string;
 }

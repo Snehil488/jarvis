@@ -334,6 +334,8 @@ pub struct OperatorStartRequest {
     /// Stay in the driven app on success instead of bringing JARVIS back.
     #[serde(rename = "stayInApp", default)]
     pub stay_in_app: bool,
+    #[serde(rename = "skipApprovals", default)]
+    pub skip_approvals: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

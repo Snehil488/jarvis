@@ -359,6 +359,7 @@ export default function Settings({
   const [speechLang, setSpeechLang] = useState(sysInfo.speech_language || "en");
   const [autoStopSec, setAutoStopSec] = useState(sysInfo.auto_stop_silence_sec ?? 2);
   const [voicePreset, setVoicePreset] = useState(sysInfo.voice_preset || "device");
+  const [skipPhoneApprovals, setSkipPhoneApprovals] = useState(!!sysInfo.skip_phone_approvals);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [autoSwitch, setAutoSwitch] = useState(sysInfo.auto_switch_models !== false);
@@ -483,6 +484,7 @@ export default function Settings({
     if (IS_MOBILE) cfg.speech_language = speechLang;
     if (IS_MOBILE) cfg.auto_stop_silence_sec = autoStopSec;
     if (IS_MOBILE) cfg.voice_preset = voicePreset;
+    if (IS_MOBILE) cfg.skip_phone_approvals = skipPhoneApprovals;
     if (IS_MOBILE) {
       cfg.pc_commands = pcCommands;
       cfg.wa_mode = waMode;
@@ -1048,6 +1050,12 @@ export default function Settings({
                 same language (using Devanagari + English for natural speech).
               </p>
             </Field>
+            <Toggle
+              label="Auto-approve all phone taps (skip R2/R3)"
+              checked={skipPhoneApprovals}
+              onChange={setSkipPhoneApprovals}
+              hint="Lets JARVIS tap any UI control (including ungrounded coordinates and sensitive screens) without stopping for R2/R3 approval."
+            />
             <div className="sp-field">
               <More>
                 Needs microphone permission. Speech-to-text uses Cloud Speech-to-Text on Vertex, or

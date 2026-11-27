@@ -224,6 +224,7 @@ internal class OperatorStartArgs {
     /** The user wants to end up in the driven app (media, an open chat) — don't
      *  bring JARVIS back on success. */
     var stayInApp: Boolean = false
+    var skipApprovals: Boolean = false
 }
 
 @InvokeArg
@@ -1763,7 +1764,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         // Consent for an external side effect (send, share, post, call) has to be taken
         // NOW, while JARVIS is on screen — mid-task, its UI is behind the driven app.
         val risk = classifyGoalRisk(goal)
-        if (risk == "R2" && !args.consent) {
+        if (risk == "R2" && !args.consent && !args.skipApprovals) {
             invoke.resolve(result(false, "This task has an external side effect and needs approval first.").apply {
                 put("error", "needs_consent")
                 put("needsConsent", true)
@@ -1783,7 +1784,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
                 return@launch
             }
             val error = NativeOperator.start(
-                activity, autonomyDao, taskId, goal, args.consent && risk == "R2", routes, args.stayInApp,
+                activity, autonomyDao, taskId, goal, args.consent && risk == "R2", routes, args.stayInApp, args.skipApprovals,
             )
             invoke.resolve(
                 if (error == null) result(true, "Phone task started.")

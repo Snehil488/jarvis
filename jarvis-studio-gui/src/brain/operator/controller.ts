@@ -118,6 +118,8 @@ export interface PhoneController {
     routesJson: string;
     /** Leave the user in the driven app on success instead of returning to JARVIS. */
     stayInApp: boolean;
+    /** Skip R2/R3 approval prompts in the native operator. */
+    skipApprovals?: boolean;
   }): Promise<OperatorStartResult>;
   /** Progress since `since` step lines, and the result once done. */
   operatorStatus(taskId: string, since: number): Promise<OperatorStatus>;
