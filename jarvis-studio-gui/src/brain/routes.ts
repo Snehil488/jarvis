@@ -36,8 +36,8 @@ const GROQ_FAST = "openai/gpt-oss-20b";
  * in `providers/models.ts`, and using the other one 404s.
  */
 const GOOGLE_FAST: Record<string, string> = {
-  vertex: "gemini-2.5-flash-lite",
-  gemini: "gemini-3.5-flash", // 2.0-flash-lite retired 2026-09-22
+  vertex: "gemini-3.5-flash-lite",
+  gemini: "gemini-3.5-flash-lite",
 };
 
 /** Best known chat model in each strength bucket for Auto mode. These remain

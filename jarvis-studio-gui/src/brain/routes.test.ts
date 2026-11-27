@@ -34,6 +34,15 @@ describe("Auto model routes", () => {
     });
   });
 
+  it("uses gemini-3.5-flash-lite for dumb Gemini auto turns", () => {
+    expect(
+      routesFor(cfg({ tier: "gemini", keys: { gemini: ["test-key"] } }), "dumb")[0],
+    ).toMatchObject({
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+    });
+  });
+
   it("uses the strongest available Groq route for smart and very-smart turns", () => {
     expect(routesFor(cfg(), "smart")[0]?.model).toBe("openai/gpt-oss-120b");
     expect(routesFor(cfg(), "very-smart")[0]?.model).toBe("openai/gpt-oss-120b");

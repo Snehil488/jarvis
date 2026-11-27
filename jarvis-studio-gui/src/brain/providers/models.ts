@@ -46,6 +46,7 @@ const GEMINI_FREE_FALLBACK: ModelOpt[] = [
   // so the "fallback" could not serve a single request. Confirmed live 2026-09-22.
   { value: "gemini-3.6-flash", label: "Gemini 3.6 Flash (free tier)" },
   { value: "gemini-3.5-flash", label: "Gemini 3.5 Flash (free tier)" },
+  { value: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (free tier)" },
   { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash (free tier)" },
 ];
 
