@@ -983,12 +983,12 @@ export default function Settings({
                 onChange={(e) => setSpeechLang(e.target.value)}
               >
                 <option value="en">English</option>
-                <option value="hinglish">English + Hinglish (Romanized)</option>
+                <option value="hinglish">English + Hinglish</option>
                 <option value="hi">Hindi (हिन्दी)</option>
               </select>
               <p className="sp-desc">
                 In Hinglish mode, JARVIS understands English and Hindi/Hinglish and replies in the
-                same language using Roman script.
+                same language (using Devanagari + English for natural speech).
               </p>
             </Field>
             <div className="sp-field">

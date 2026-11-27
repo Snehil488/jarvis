@@ -614,7 +614,6 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         if (text.any { it in '\u0900'..'\u097F' }) return Locale("hi", "IN")
         return when (lang.lowercase(Locale.ROOT)) {
             "hi", "hi-in" -> Locale("hi", "IN")
-            "hinglish", "en-in" -> Locale("en", "IN")
             else -> Locale.UK
         }
     }

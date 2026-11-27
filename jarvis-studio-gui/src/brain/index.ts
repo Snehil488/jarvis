@@ -647,7 +647,7 @@ export function buildSystemPrompt(
       ? "CONVERSATION MODE\nKeep ordinary replies to one or two natural sentences unless the user asks for detail."
       : "",
     cfg.language === "hinglish"
-      ? "LANGUAGE\nMatch the user's language and style. If the user speaks or writes in English, reply in English. If they use Hinglish or Hindi, reply in natural Romanized Hinglish (Latin script only, never Devanagari) — for example: 'Alarm 7 baje set kar diya hai.' Keep app names and technical terms in English."
+      ? "LANGUAGE\nMatch the user's language and style. If the user speaks or writes in English, reply in English. If they use Hinglish or Hindi, reply in natural conversational Hinglish using Devanagari for Hindi words and English for English, app, and technical words — for example: 'WhatsApp खोल दिया है' or 'अलार्म 7 बजे सेट कर दिया है.'"
       : cfg.language === "hi"
         ? "LANGUAGE\nMatch the user's language. If the user speaks or writes in Hindi, reply in natural Hindi (Devanagari script). If they use English, reply in English."
         : "",
