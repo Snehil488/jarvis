@@ -57,7 +57,7 @@ internal object EdgeTtsClient {
             return outFile
         }
 
-        val mp3Bytes = fetchMp3(text, voiceName) ?: return null
+        val mp3Bytes = fetchMp3(text, voiceName) ?: fetchMp3(text, voiceName) ?: return null
         if (mp3Bytes.isEmpty()) return null
 
         return try {
