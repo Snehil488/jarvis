@@ -15,14 +15,16 @@ import { transcribe, isNoiseTranscript } from "./stt";
 import { inTauri } from "../tools/httpClient";
 import { base64ToBytes } from "../tools/base64";
 
-const WAKE = /\b(?:hey\s+|ok(?:ay)?\s+|hi\s+)?j[ae][rv]+i[s5]\b/i;
+const WAKE =
+  /\b(?:hey\s+|ok(?:ay)?\s+|hi\s+)?j[ae][rv]+i[s5]\b|(?:हे\s+|ओके\s+|हाय\s+)?(?:जार्विस|जर्विस|जारविस|जॉर्विस|जेर्विस|जार्विश)/i;
 
 /** "Hey Jarvis" the way a recogniser writes it: a greeting, then the name. Whisper also
  *  spells the name Jervis, Javis or Travis, and hears "Hey" as "Kay" or "A." (live
- *  2026-09-27). A bare "Jarvis" doesn't count — "my Jarvis app" is someone talking ABOUT
- *  JARVIS, which is how the 2026-09-26 false wake started. */
+ *  2026-09-27), or transcribes it in Devanagari ("हे जार्विस") in Hindi/Hinglish mode.
+ *  A bare "Jarvis" doesn't count — "my Jarvis app" is someone talking ABOUT JARVIS,
+ *  which is how the 2026-09-26 false wake started. */
 const WAKE_PHRASE =
-  /(?:\b(?:hey|hi|hay|hei|ay|eh|kay|ok(?:ay)?|hello|yo)\b[\s,.!-]*|\ba[.,!]\s*)(?:j|ch|tr)[ae]r?v[aeiu]s\b/i;
+  /(?:\b(?:hey|hi|hay|hei|ay|eh|kay|ok(?:ay)?|hello|yo)\b[\s,.!-]*|\ba[.,!]\s*)(?:j|ch|tr)[ae]r?v[aeiu]s\b|(?:हे|हाय|हाए|ओके|अरे)[\s,.!।-]*(?:जार्विस|जर्विस|जारविस|जॉर्विस|जेर्विस|जार्विश)/i;
 
 export function heardWakePhrase(text: string): boolean {
   return WAKE_PHRASE.test(text);
@@ -284,10 +286,16 @@ export class WakeWordListener {
       let text = "";
       try {
         const wav = new Blob([base64ToBytes(c.wav)], { type: "audio/wav" });
-        // The hint is the name alone, never the command prompt's "Hey JARVIS": Whisper can
-        // echo its prompt, and an echo of "Jarvis" has no greeting, so it can't pass the
+        // The hint omits the greeting ("Hey"), never the command prompt's "Hey JARVIS":
+        // Whisper can echo its prompt, and an echo without a greeting cannot pass the
         // wake check on its own.
-        text = await this.transcribeBlob(wav, { prompt: "Jarvis" });
+        const wakePrompt =
+          this.opts.language === "hinglish"
+            ? "Jarvis, open WhatsApp, mera alarm set karo"
+            : this.opts.language === "hi"
+              ? "जार्विस, मेरा अलार्म सेट करो"
+              : "Jarvis";
+        text = await this.transcribeBlob(wav, { prompt: wakePrompt });
       } catch (e) {
         this.opts.onError?.((e as Error)?.message || String(e));
         return;

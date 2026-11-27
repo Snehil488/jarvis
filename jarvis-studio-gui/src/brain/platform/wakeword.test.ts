@@ -281,4 +281,10 @@ describe("polling", () => {
     void pollOf(l)();
     expect(invokeMock).toHaveBeenCalledTimes(2);
   });
+
+  it("matches Devanagari Hey Jarvis transcripts in Hindi/Hinglish mode", () => {
+    expect(heardWakePhrase("हे जार्विस, मेरा अलार्म सेट करो")).toBe(true);
+    expect(commandAfterWake("हे जार्विस, मेरा अलार्म सेट करो")).toBe("मेरा अलार्म सेट करो");
+    expect(commandAfterWake("जार्विस ऐप")).toBeNull();
+  });
 });
