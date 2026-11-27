@@ -16,6 +16,7 @@ import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Lightweight Microsoft Edge-TTS WebSocket client for neural voices
@@ -91,7 +92,7 @@ internal object EdgeTtsClient {
 
         val audio = ByteArrayOutputStream()
         val latch = CountDownLatch(1)
-        @Volatile var failed = false
+        val failed = AtomicBoolean(false)
 
         val ws = client.newWebSocket(
             request,
@@ -137,7 +138,7 @@ internal object EdgeTtsClient {
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    failed = true
+                    failed.set(true)
                     latch.countDown()
                 }
 
@@ -148,7 +149,7 @@ internal object EdgeTtsClient {
         )
 
         val finished = latch.await(10, TimeUnit.SECONDS)
-        if (!finished || failed) {
+        if (!finished || failed.get()) {
             ws.cancel()
             return null
         }
