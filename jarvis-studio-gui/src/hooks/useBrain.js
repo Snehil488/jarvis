@@ -54,7 +54,12 @@ import { RemoteScreen } from "../brain/remote/webrtcScreen";
 import { invoke } from "@tauri-apps/api/core";
 import { authenticate, checkStatus } from "@tauri-apps/plugin-biometric";
 import { webSpeechTTS } from "../brain/platform/webspeech";
-import { MicRecorder, normalizeSpeechLanguage, transcribe } from "../brain/platform/stt";
+import {
+  MicRecorder,
+  normalizeAutoStopSec,
+  normalizeSpeechLanguage,
+  transcribe,
+} from "../brain/platform/stt";
 import {
   normalizeWakeSensitivity,
   setWakeSensitivity,
@@ -1490,6 +1495,7 @@ export function useBrain() {
       wake_word: stored.wakeWord !== false,
       wake_sensitivity: normalizeWakeSensitivity(stored.wakeSensitivity),
       speech_language: normalizeSpeechLanguage(stored.language),
+      auto_stop_silence_sec: normalizeAutoStopSec(stored.autoStopSilenceSec),
       voice_preset: stored.voicePreset === "jarvis" || stored.voicePreset === "friday" ? stored.voicePreset : "device",
       auto_switch_models: stored.autoSwitchModels !== false,
       tts: "android",
@@ -1938,6 +1944,9 @@ export function useBrain() {
         if (cfg.speech_language !== undefined) {
           next.language = normalizeSpeechLanguage(cfg.speech_language);
         }
+        if (cfg.auto_stop_silence_sec !== undefined) {
+          next.autoStopSilenceSec = normalizeAutoStopSec(cfg.auto_stop_silence_sec);
+        }
         if (cfg.voice_preset === "device" || cfg.voice_preset === "jarvis" || cfg.voice_preset === "friday") {
           next.voicePreset = cfg.voice_preset;
         }
@@ -2249,7 +2258,13 @@ export function useBrain() {
     try {
       webSpeechTTS.stop(); // don't record JARVIS talking over you
       if (!micRef.current) micRef.current = new MicRecorder();
-      await micRef.current.start();
+      const silenceSec = normalizeAutoStopSec(storedRef.current.autoStopSilenceSec);
+      await micRef.current.start({
+        silenceMs: silenceSec > 0 ? silenceSec * 1000 : 0,
+        onAutoStop: () => {
+          void finishListenRef.current?.();
+        },
+      });
       if (generation !== listenGenerationRef.current) {
         await micRef.current.stop();
         return false;

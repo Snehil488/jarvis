@@ -356,6 +356,7 @@ export default function Settings({
     normalizeWakeSensitivity(sysInfo.wake_sensitivity),
   );
   const [speechLang, setSpeechLang] = useState(sysInfo.speech_language || "en");
+  const [autoStopSec, setAutoStopSec] = useState(sysInfo.auto_stop_silence_sec ?? 2);
   const [voicePreset, setVoicePreset] = useState(sysInfo.voice_preset || "device");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -478,6 +479,7 @@ export default function Settings({
     if (IS_MOBILE) cfg.wake_word = wakeWordOn;
     if (IS_MOBILE) cfg.wake_sensitivity = wakeSensitivity;
     if (IS_MOBILE) cfg.speech_language = speechLang;
+    if (IS_MOBILE) cfg.auto_stop_silence_sec = autoStopSec;
     if (IS_MOBILE) cfg.voice_preset = voicePreset;
     if (IS_MOBILE) {
       cfg.pc_commands = pcCommands;
@@ -975,6 +977,24 @@ export default function Settings({
               <p className="sp-desc">
                 Higher catches quieter speech but can trigger more often. Lower is stricter.
                 Default: 60. Applies when you save changes.
+              </p>
+            </Field>
+            <Field
+              label={`Tap-to-talk auto-stop on silence: ${autoStopSec === 0 ? "Off" : `${autoStopSec}s`}`}
+            >
+              <input
+                aria-label="Tap-to-talk auto-stop on silence"
+                type="range"
+                min="0"
+                max="5"
+                step="0.5"
+                value={autoStopSec}
+                onChange={(event) => setAutoStopSec(Number(event.target.value))}
+                style={{ width: "100%" }}
+              />
+              <p className="sp-desc">
+                Stops recording automatically after this pause once you finish speaking. Set to 0
+                to require a second tap. Default: 2s.
               </p>
             </Field>
             <Field label="Voice">

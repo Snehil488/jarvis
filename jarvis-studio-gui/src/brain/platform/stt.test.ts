@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isNoiseTranscript, transcribe } from "./stt";
+import { isNoiseTranscript, normalizeAutoStopSec, transcribe } from "./stt";
 
 describe("isNoiseTranscript", () => {
   it("screens an echo of the Whisper prompt", () => {
@@ -57,4 +57,12 @@ it("sends language=hi in hindi mode", async () => {
   );
   await transcribe(new Blob(["x"]), { groqKey: "gsk_test", language: "hi" });
   expect(captured?.get("language")).toBe("hi");
+});
+
+it("clamps and rounds tap-to-talk auto-stop silence seconds", () => {
+  expect(normalizeAutoStopSec(undefined)).toBe(2);
+  expect(normalizeAutoStopSec(0)).toBe(0);
+  expect(normalizeAutoStopSec(2.3)).toBe(2.5);
+  expect(normalizeAutoStopSec(9)).toBe(5);
+  expect(normalizeAutoStopSec(-1)).toBe(0);
 });

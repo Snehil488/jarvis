@@ -25,6 +25,14 @@ export function normalizeSpeechLanguage(lang: unknown): SpeechLanguage {
   return lang === "hinglish" || lang === "hi" ? lang : "en";
 }
 
+export const DEFAULT_AUTO_STOP_SEC = 2;
+
+export function normalizeAutoStopSec(val: unknown): number {
+  return typeof val === "number" && Number.isFinite(val)
+    ? Math.max(0, Math.min(5, Math.round(val * 2) / 2))
+    : DEFAULT_AUTO_STOP_SEC;
+}
+
 /** The first recording container the WebView supports (Whisper accepts all). */
 function pickRecordMime(): string {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
@@ -47,13 +55,15 @@ export class MicRecorder {
   private recorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
   private chunks: Blob[] = [];
+  private audioCtx: AudioContext | null = null;
+  private vadTimer: ReturnType<typeof setInterval> | null = null;
 
   get recording(): boolean {
     return this.recorder?.state === "recording";
   }
 
   /** Begin capturing. Throws if mic permission is denied / unavailable. */
-  async start(): Promise<void> {
+  async start(opts?: { silenceMs?: number; onAutoStop?: () => void }): Promise<void> {
     if (this.recording) return;
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     this.chunks = [];
@@ -65,6 +75,73 @@ export class MicRecorder {
       if (e.data && e.data.size > 0) this.chunks.push(e.data);
     };
     this.recorder.start(250);
+
+    const silenceMs = opts?.silenceMs ?? 0;
+    if (silenceMs > 0 && opts?.onAutoStop) {
+      this.startSilenceMonitor(silenceMs, opts.onAutoStop);
+    }
+  }
+
+  private startSilenceMonitor(silenceMs: number, onAutoStop: () => void): void {
+    const Ctx =
+      typeof window !== "undefined"
+        ? window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        : undefined;
+    if (!Ctx || !this.stream) return;
+    try {
+      const ctx = new Ctx();
+      this.audioCtx = ctx;
+      const src = ctx.createMediaStreamSource(this.stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      src.connect(analyser);
+      const buf = new Float32Array(analyser.fftSize);
+
+      let ticks = 0;
+      let noiseSum = 0;
+      let noiseFloor = 0.01;
+      let heardSpeech = false;
+      let lastSpeechAt = Date.now();
+
+      this.vadTimer = setInterval(() => {
+        if (!this.recording) return;
+        analyser.getFloatTimeDomainData(buf);
+        let sumSq = 0;
+        for (let i = 0; i < buf.length; i += 1) sumSq += buf[i]! * buf[i]!;
+        const rms = Math.sqrt(sumSq / buf.length);
+
+        ticks += 1;
+        if (ticks <= 4) {
+          noiseSum += rms;
+          noiseFloor = noiseSum / ticks;
+          return;
+        }
+
+        const threshold = Math.max(0.025, noiseFloor * 2.5);
+        const now = Date.now();
+        if (rms > threshold) {
+          heardSpeech = true;
+          lastSpeechAt = now;
+        } else if (heardSpeech && now - lastSpeechAt >= silenceMs) {
+          this.stopSilenceMonitor();
+          onAutoStop();
+        }
+      }, 100);
+    } catch {
+      this.stopSilenceMonitor();
+    }
+  }
+
+  private stopSilenceMonitor(): void {
+    if (this.vadTimer !== null) {
+      clearInterval(this.vadTimer);
+      this.vadTimer = null;
+    }
+    if (this.audioCtx) {
+      void this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+    }
   }
 
   /** Stop and return the recorded audio (or null if nothing captured). */
@@ -101,6 +178,7 @@ export class MicRecorder {
   }
 
   private cleanup(): void {
+    this.stopSilenceMonitor();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     this.recorder = null;
