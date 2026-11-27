@@ -346,7 +346,7 @@ const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
  * model whenever it was a Gemini one — a 3.x model by default — so it failed for every
  * free key set to Gemini, and the ranker's grounded estimate never once succeeded.
  */
-export const GROUNDING_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+export const GROUNDING_MODELS = ["gemini-2.5-flash", "gemini-3.5-flash-lite"];
 
 export async function webSearch(query: string, ctx: HttpToolCtx): Promise<ToolResult> {
   const q = (query ?? "").trim();

@@ -167,7 +167,7 @@ describe("webSearch — grounds only where the free tier allows it", () => {
     expect(postJson.mock.calls.map((c) => `${modelOf(c)}#${keyOf(c)}`)).toEqual([
       "gemini-2.5-flash#k1",
       "gemini-2.5-flash#k2",
-      "gemini-2.5-flash-lite#k1",
+      "gemini-3.5-flash-lite#k1",
     ]);
   });
 
