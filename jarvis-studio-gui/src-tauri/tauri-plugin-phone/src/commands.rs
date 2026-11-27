@@ -118,7 +118,19 @@ phone_command!(set_wake_range(level: i32) -> ActionResponse, VolumeRequest);
 phone_command!(read_clipboard() -> ActionResponse);
 phone_command!(open_system_settings(target: String) -> ActionResponse, SystemSettingsRequest);
 phone_command!(open_accessibility_settings() -> ActionResponse);
-phone_command!(speak(text: String) -> ActionResponse, SpeakRequest);
+#[command]
+pub(crate) async fn speak<R: Runtime>(
+    app: AppHandle<R>,
+    text: String,
+    lang: Option<String>,
+    voice: Option<String>,
+) -> crate::Result<ActionResponse> {
+    app.phone().speak(SpeakRequest {
+        text,
+        lang: lang.unwrap_or_default(),
+        voice: voice.unwrap_or_default(),
+    })
+}
 phone_command!(stop_speaking() -> ActionResponse);
 phone_command!(poll_speaking() -> crate::models::SpeakingStateResponse);
 phone_command!(start_wake_word() -> ActionResponse);
