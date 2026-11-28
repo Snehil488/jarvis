@@ -1500,7 +1500,11 @@ export function useBrain() {
       wake_range: normalizeWakeRange(stored.wakeRange),
       speech_language: normalizeSpeechLanguage(stored.language),
       auto_stop_silence_sec: normalizeAutoStopSec(stored.autoStopSilenceSec),
-      voice_preset: stored.voicePreset === "jarvis" || stored.voicePreset === "friday" ? stored.voicePreset : "device",
+      voice_preset:
+        typeof stored.voicePreset === "string" &&
+        ["device", "jarvis", "friday", "kokoro_lewis", "piper_northern", "piper_cori", "piper_alba"].includes(stored.voicePreset)
+          ? stored.voicePreset
+          : "device",
       auto_switch_models: stored.autoSwitchModels !== false,
       tts: "android",
       platform: "android",
@@ -1968,7 +1972,11 @@ export function useBrain() {
         if (cfg.auto_stop_silence_sec !== undefined) {
           next.autoStopSilenceSec = normalizeAutoStopSec(cfg.auto_stop_silence_sec);
         }
-        if (cfg.voice_preset === "device" || cfg.voice_preset === "jarvis" || cfg.voice_preset === "friday") {
+        if (
+          ["device", "jarvis", "friday", "kokoro_lewis", "piper_northern", "piper_cori", "piper_alba"].includes(
+            cfg.voice_preset,
+          )
+        ) {
           next.voicePreset = cfg.voice_preset;
         }
         if (typeof cfg.auto_switch_models === "boolean")

@@ -37,8 +37,10 @@ local.properties
 
 # Build output — regenerate with `npm run android:build[:debug]`
 *.apk
+*.aar
 *.idsig
-*.apk.idsig
+*.apk
+*.aar.idsig
 *.aab
 .test-tmp/
 jarvis-studio-gui/android-update.json

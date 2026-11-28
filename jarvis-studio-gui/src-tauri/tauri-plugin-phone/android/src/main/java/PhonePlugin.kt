@@ -735,14 +735,34 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         val gen = speakGen.incrementAndGet()
+        OfflineTtsManager.stopPlayback()
         stopMediaPlayer()
         try {
             tts?.stop()
         } catch (_: Exception) {
         }
 
-        val edgeVoice = EdgeTtsClient.voiceIdForPreset(voice)
         val hasDevanagari = text.any { it in '\u0900'..'\u097F' }
+        if (OfflineTtsManager.isOfflinePreset(voice) && !hasDevanagari) {
+            speaking = true
+            Thread {
+                val handled = OfflineTtsManager.speakBlocking(activity.applicationContext, voice, text) {
+                    speakGen.get() != gen
+                }
+                if (speakGen.get() != gen) return@Thread
+                if (handled) {
+                    speaking = false
+                } else {
+                    activity.runOnUiThread {
+                        if (speakGen.get() == gen) speakWithAndroidTts(text, lang)
+                    }
+                }
+            }.start()
+            invoke.resolve(result(true, "speaking"))
+            return
+        }
+
+        val edgeVoice = EdgeTtsClient.voiceIdForPreset(voice)
         if (edgeVoice != null && !hasDevanagari) {
             speaking = true
             Thread {
@@ -792,6 +812,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun stopSpeaking(invoke: Invoke) {
         speakGen.incrementAndGet()
+        OfflineTtsManager.stopPlayback()
         stopMediaPlayer()
         pendingSpeak = null
         speaking = false

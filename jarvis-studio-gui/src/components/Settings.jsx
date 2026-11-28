@@ -1025,13 +1025,17 @@ export default function Settings({
                 value={voicePreset}
                 onChange={(e) => setVoicePreset(e.target.value)}
               >
-                <option value="device">Device Default (Offline)</option>
-                <option value="jarvis">Jarvis (British Male)</option>
-                <option value="friday">Friday (Irish Female)</option>
+                <option value="device">Device Default (Android TTS)</option>
+                <option value="kokoro_lewis">Jarvis — Kokoro Lewis (Offline)</option>
+                <option value="piper_northern">Jarvis — Piper Northern Male (Offline)</option>
+                <option value="piper_cori">Friday — Piper Cori High (Offline)</option>
+                <option value="piper_alba">Friday — Piper Alba (Offline)</option>
+                <option value="jarvis">Jarvis — Edge Neural (Online)</option>
+                <option value="friday">Friday — Edge Neural (Online)</option>
               </select>
               <p className="sp-desc">
-                Jarvis and Friday use Microsoft neural voices for English and fall back to device
-                TTS when offline or speaking Hindi.
+                Offline voices download once (~67–115 MB) on first use and then run 100% locally.
+                Hindi/Hinglish replies always use Android Hindi TTS.
               </p>
             </Field>
             <Field label="Voice & chat language">
