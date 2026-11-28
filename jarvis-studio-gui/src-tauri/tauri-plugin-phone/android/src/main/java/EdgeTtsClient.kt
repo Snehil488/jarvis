@@ -1,6 +1,7 @@
 package com.jarvis.phone
 
 import android.util.Log
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -36,6 +37,7 @@ internal object EdgeTtsClient {
 
     private val client by lazy {
         OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
