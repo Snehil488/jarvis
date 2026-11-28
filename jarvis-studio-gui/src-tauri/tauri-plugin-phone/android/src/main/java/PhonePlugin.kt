@@ -515,6 +515,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         MediaSaves.watch(activity.applicationContext)
         // ~3s of loadLabel calls, paid now in the background instead of by the first task.
         Thread({ LauncherApps.all(activity.applicationContext) }, "launcher-apps-warmup").start()
+        OfflineTtsManager.warmUpLastUsed(activity.applicationContext)
     }
 
     /** Android 13+ drops notify() SILENTLY without this runtime grant — declaring it in

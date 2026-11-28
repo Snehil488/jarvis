@@ -312,7 +312,9 @@ export class WakeWordListener {
             : this.opts.language === "hi"
               ? "जार्विस, मेरा अलार्म सेट करो"
               : "Jarvis";
+        const sttT0 = Date.now(); // TEMP perf log — remove before release
         text = await this.transcribeBlob(wav, { prompt: wakePrompt });
+        console.info(`[perf] stt ${Date.now() - sttT0}ms`); // TEMP perf log
       } catch (e) {
         this.opts.onError?.((e as Error)?.message || String(e));
         return;
@@ -329,6 +331,7 @@ export class WakeWordListener {
       // Drop empty commands and Whisper's stock silence hallucinations ("thank you",
       // "thanks for watching", …) so a wake with no real command doesn't fire a phantom turn.
       if (clean && !isNoiseTranscript(clean) && this.on) {
+        console.info(`[perf] command dispatched t=${Date.now()}`); // TEMP perf log
         this.opts.onCommand(clean);
         await this.settle();
       }

@@ -65,7 +65,12 @@ export class MicRecorder {
   /** Begin capturing. Throws if mic permission is denied / unavailable. */
   async start(opts?: { silenceMs?: number; onAutoStop?: () => void }): Promise<void> {
     if (this.recording) return;
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // Echo cancellation / noise suppression make Chromium open the mic as
+    // VOICE_COMMUNICATION, which flips the phone into call mode and reroutes the next
+    // reply to the earpiece (live 2026-11-28: "speaking" HUD, no audible sound).
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false },
+    });
     this.chunks = [];
     const mime = pickRecordMime();
     this.recorder = mime

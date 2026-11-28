@@ -105,6 +105,7 @@ export const webSpeechTTS: TextToSpeech = {
     // On-device: speak through native Android TextToSpeech (the WebView has no
     // speechSynthesis). Hold "speaking" for an estimated duration, interruptible.
     if (inTauri()) {
+      console.info(`[perf] speak requested t=${Date.now()} chars=${clean.length}`); // TEMP perf log
       const ok = await nativeSpeak(clean, lang, voice);
       if (ok) {
         await new Promise<void>((resolve) => {

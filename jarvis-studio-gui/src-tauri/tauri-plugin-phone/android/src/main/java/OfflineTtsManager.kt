@@ -73,13 +73,22 @@ internal object OfflineTtsManager {
             .build()
     }
 
+    private const val PERF = "JarvisPerf" // TEMP perf logs — remove before release
+    private const val PREFS = "jarvis_offline_tts"
+    private const val KEY_LAST = "last_preset"
+
     private val lock = Any()
+    // sherpa's OfflineTts is not thread-safe; an interrupted turn's generator can still
+    // be mid-sentence when the next turn starts.
+    private val genLock = Any()
     private var loadedId: String? = null
     private var engine: OfflineTts? = null
     private val downloading = HashSet<String>()
     private val stopFlag = AtomicBoolean(false)
     @Volatile
     private var activeTrack: AudioTrack? = null
+
+    private val END = ShortArray(0)
 
     fun isOfflinePreset(preset: String): Boolean =
         PRESETS.containsKey(preset.lowercase(Locale.ROOT))
@@ -102,10 +111,65 @@ internal object OfflineTtsManager {
         }
     }
 
+    /** Loads the last-used voice in the background so the first reply skips model load. */
+    fun warmUpLastUsed(context: Context) {
+        val preset = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_LAST, null) ?: return
+        val spec = PRESETS[preset] ?: return
+        Thread {
+            val dir = modelDirFor(context, spec) ?: return@Thread
+            val t0 = System.currentTimeMillis()
+            val tts = engineFor(spec, dir) ?: return@Thread
+            try {
+                synchronized(genLock) { tts.generate(text = "Hi.", sid = spec.sid, speed = 1.0f) }
+            } catch (_: Exception) {
+            }
+            Log.i(PERF, "warm-up ${spec.id} ${System.currentTimeMillis() - t0}ms")
+        }.start()
+    }
+
+    private fun engineFor(spec: VoiceSpec, dir: File): OfflineTts? = synchronized(lock) {
+        if (loadedId == spec.id && engine != null) {
+            engine
+        } else {
+            engine = null
+            loadedId = null
+            val t0 = System.currentTimeMillis()
+            createEngine(spec, dir)?.also {
+                engine = it
+                loadedId = spec.id
+                Log.i(PERF, "engine load ${spec.id} ${System.currentTimeMillis() - t0}ms")
+            }
+        }
+    }
+
+    /** Splits into sentences so the first one can play while the rest is generated. */
+    internal fun splitSentences(text: String): List<String> {
+        val raw = text.split(Regex("(?<=[.!?;:…।])\\s+|\\n+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val out = ArrayList<String>()
+        var pending = ""
+        for (part in raw) {
+            pending = if (pending.isEmpty()) part else "$pending $part"
+            // Very short fragments ("Sure." / "1.") sound clipped on their own.
+            if (pending.length >= 20) {
+                out.add(pending)
+                pending = ""
+            }
+        }
+        if (pending.isNotEmpty()) {
+            if (out.isNotEmpty() && pending.length < 20) out[out.size - 1] = out.last() + " " + pending
+            else out.add(pending)
+        }
+        return out
+    }
+
     /**
-     * Synthesizes and plays [text] using the offline [preset].
-     * Returns true if playback completed (or was stopped), false if the model
-     * is not downloaded yet or failed (caller should fall back to Android TTS).
+     * Synthesizes and plays [text] using the offline [preset], sentence by sentence:
+     * sentence N+1 is generated while sentence N plays.
+     * Returns true if any audio played (or the turn was stopped), false if the model
+     * is not downloaded yet or produced nothing (caller falls back to Android TTS).
      */
     fun speakBlocking(
         context: Context,
@@ -119,56 +183,116 @@ internal object OfflineTtsManager {
             triggerDownloadAsync(context.applicationContext, spec)
             return false
         }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LAST, spec.id).apply()
 
-        val tts = synchronized(lock) {
-            if (loadedId == spec.id && engine != null) {
-                engine
-            } else {
-                engine = null
-                loadedId = null
-                createEngine(spec, modelDir)?.also {
-                    engine = it
-                    loadedId = spec.id
-                }
-            }
-        } ?: return false
-
+        val t0 = System.currentTimeMillis()
+        val tts = engineFor(spec, modelDir) ?: return false
         if (isCancelled()) return true
 
-        return try {
-            val audio = tts.generate(text = text, sid = spec.sid, speed = 1.0f)
-            if (isCancelled()) return true
-            if (audio.samples.isEmpty()) {
+        stopFlag.set(false)
+        val cancelled = { stopFlag.get() || isCancelled() }
+        val sentences = splitSentences(text)
+        val queue = java.util.concurrent.LinkedBlockingQueue<ShortArray>()
+        val sampleRate = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val producer = Thread {
+            try {
+                for ((i, s) in sentences.withIndex()) {
+                    if (cancelled()) break
+                    val g0 = System.currentTimeMillis()
+                    val audio = try {
+                        synchronized(genLock) { tts.generate(text = s, sid = spec.sid, speed = 1.0f) }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Offline TTS synthesis failed for ${spec.id}: ${e.message}")
+                        break
+                    }
+                    Log.i(PERF, "gen #$i ${s.length}ch -> ${audio.samples.size} samples in ${System.currentTimeMillis() - g0}ms")
+                    if (audio.samples.isEmpty()) continue
+                    sampleRate.set(audio.sampleRate)
+                    queue.put(toPcm16(audio.samples))
+                }
+            } finally {
+                queue.put(END)
+            }
+        }
+        producer.start()
+
+        var track: AudioTrack? = null
+        var framesWritten = 0L
+        try {
+            while (true) {
+                val pcm = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                if (cancelled()) return true
+                if (pcm == null) continue
+                if (pcm === END) break
+                val t = track ?: openTrack(sampleRate.get()).also {
+                    track = it
+                    activeTrack = it
+                    it.play()
+                    Log.i(PERF, "first audio after ${System.currentTimeMillis() - t0}ms (${sentences.size} sentences)")
+                }
+                var off = 0
+                while (off < pcm.size && !cancelled()) {
+                    val n = t.write(pcm, off, pcm.size - off)
+                    if (n <= 0) {
+                        Log.w(TAG, "AudioTrack.write returned $n")
+                        return framesWritten > 0
+                    }
+                    off += n
+                }
+                framesWritten += pcm.size
+            }
+            val t = track
+            if (t == null) {
                 Log.w(TAG, "Offline TTS generated 0 samples for ${spec.id}, falling back")
                 return false
             }
-            playFloatPcm(audio.samples, audio.sampleRate, isCancelled)
-            true
+            // MODE_STREAM: write() returns once data is buffered, not played. Wait for
+            // the head to reach the end so "speaking" tracks real audio.
+            val drainDeadline = System.currentTimeMillis() + 3000L
+            while (!cancelled() && System.currentTimeMillis() < drainDeadline) {
+                if ((t.playbackHeadPosition.toLong() and 0xFFFFFFFFL) >= framesWritten) break
+                Thread.sleep(30L)
+            }
+            Log.i(PERF, "done total ${System.currentTimeMillis() - t0}ms")
+            return true
         } catch (e: Exception) {
-            Log.w(TAG, "Offline TTS synthesis failed for ${spec.id}: ${e.message}")
-            false
+            Log.w(TAG, "Offline TTS playback failed for ${spec.id}: ${e.message}")
+            return framesWritten > 0
+        } finally {
+            val t = track
+            if (t != null) {
+                if (activeTrack === t) activeTrack = null
+                try {
+                    t.stop()
+                } catch (_: Exception) {
+                }
+                try {
+                    t.release()
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
-    private fun playFloatPcm(samples: FloatArray, sampleRate: Int, isCancelled: () -> Boolean) {
-        stopPlayback()
-        stopFlag.set(false)
+    private fun toPcm16(samples: FloatArray): ShortArray = ShortArray(samples.size) { i ->
+        (samples[i] * 32767.0f).toInt()
+            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+    }
 
-        val pcm = ShortArray(samples.size) { i ->
-            val v = (samples[i] * 32767.0f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            v.toShort()
-        }
-
+    private fun openTrack(sampleRate: Int): AudioTrack {
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
         )
-        val bufBytes = maxOf(minBuf, pcm.size * 2)
-        val track = AudioTrack.Builder()
+        return AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    // USAGE_MEDIA, not USAGE_ASSISTANT: Samsung reroutes/attenuates the
+                    // assistant stream around call-mode switches (silent "speaking").
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
             )
@@ -179,33 +303,10 @@ internal object OfflineTtsManager {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build(),
             )
-            .setBufferSizeInBytes(bufBytes)
-            .setTransferMode(AudioTrack.MODE_STATIC)
+            // ~0.5s buffer: big enough to ride out a GC pause, small enough to start fast.
+            .setBufferSizeInBytes(maxOf(minBuf * 2, sampleRate))
+            .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-
-        activeTrack = track
-        try {
-            track.write(pcm, 0, pcm.size)
-            if (!stopFlag.get() && !isCancelled()) {
-                track.play()
-                val durationMs = (pcm.size * 1000L) / sampleRate
-                val deadline = System.currentTimeMillis() + durationMs + 300L
-                while (!stopFlag.get() && !isCancelled() && System.currentTimeMillis() < deadline) {
-                    if (track.playbackHeadPosition >= pcm.size) break
-                    Thread.sleep(40L)
-                }
-            }
-        } finally {
-            if (activeTrack === track) activeTrack = null
-            try {
-                track.stop()
-            } catch (_: Exception) {
-            }
-            try {
-                track.release()
-            } catch (_: Exception) {
-            }
-        }
     }
 
     private fun createEngine(spec: VoiceSpec, dir: File): OfflineTts? {
