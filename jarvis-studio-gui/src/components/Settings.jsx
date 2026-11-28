@@ -359,6 +359,8 @@ export default function Settings({
   const [speechLang, setSpeechLang] = useState(sysInfo.speech_language || "en");
   const [autoStopSec, setAutoStopSec] = useState(sysInfo.auto_stop_silence_sec ?? 2);
   const [voicePreset, setVoicePreset] = useState(sysInfo.voice_preset || "device");
+  const [musicApp1, setMusicApp1] = useState(sysInfo.music_apps?.[0] || "");
+  const [musicApp2, setMusicApp2] = useState(sysInfo.music_apps?.[1] || "");
   const [skipPhoneApprovals, setSkipPhoneApprovals] = useState(!!sysInfo.skip_phone_approvals);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -484,6 +486,7 @@ export default function Settings({
     if (IS_MOBILE) cfg.speech_language = speechLang;
     if (IS_MOBILE) cfg.auto_stop_silence_sec = autoStopSec;
     if (IS_MOBILE) cfg.voice_preset = voicePreset;
+    if (IS_MOBILE) cfg.music_apps = [musicApp1, musicApp2].map((a) => a.trim()).filter(Boolean);
     if (IS_MOBILE) cfg.skip_phone_approvals = skipPhoneApprovals;
     if (IS_MOBILE) {
       cfg.pc_commands = pcCommands;
@@ -1050,6 +1053,30 @@ export default function Settings({
               <p className="sp-desc">
                 In Hinglish mode, JARVIS understands English and Hindi/Hinglish and replies in the
                 same language (using Devanagari + English for natural speech).
+              </p>
+            </Field>
+            <Field label="Preferred music apps">
+              <input
+                className="sp-input"
+                aria-label="Preferred music app 1"
+                value={musicApp1}
+                placeholder="Spotify"
+                onChange={(e) => setMusicApp1(e.target.value)}
+                spellCheck={false}
+              />
+              <input
+                className="sp-input"
+                aria-label="Preferred music app 2"
+                value={musicApp2}
+                placeholder="YouTube Music"
+                style={{ marginTop: 8 }}
+                onChange={(e) => setMusicApp2(e.target.value)}
+                spellCheck={false}
+              />
+              <p className="sp-desc">
+                App names JARVIS should use for "play [song]" requests, in order of preference.
+                Any installed app works — not just Spotify or YouTube Music. Leave blank to let
+                JARVIS pick whichever is installed.
               </p>
             </Field>
             <Toggle

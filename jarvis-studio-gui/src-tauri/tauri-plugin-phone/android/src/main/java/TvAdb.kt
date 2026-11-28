@@ -70,16 +70,27 @@ internal class TvAdb(context: Context) {
     fun capture(host: String, maxSide: Int = 1280): Capture {
         val target = parseTarget(host) ?: return Capture(false, summary = "That isn't a valid TV address.")
         var last: Exception? = null
+        var decodeFailure: Capture? = null
         repeat(2) {
             try {
                 val png = connection(target).open("exec:screencap -p").use { it.source.readByteArray() }
-                return encode(png, maxSide)
+                val result = encode(png, maxSide)
+                if (result.ok || png.isEmpty()) return result
+                // A non-empty PNG that failed to decode is almost always a partial read
+                // off a socket that's about to drop (TV waking from standby, Wi-Fi
+                // hiccup) rather than a real failure — reconnect and retry instead of
+                // reporting a hard error for one transient truncation.
+                decodeFailure = result
+                drop()
             } catch (e: Exception) {
                 last = e
+                decodeFailure = null
                 drop()
             }
         }
-        return Capture(false, summary = describe(last, target))
+        return last?.let { Capture(false, summary = describe(it, target)) }
+            ?: decodeFailure
+            ?: Capture(false, summary = "The TV's screenshot couldn't be read.")
     }
 
     private fun encode(png: ByteArray, maxSide: Int): Capture {

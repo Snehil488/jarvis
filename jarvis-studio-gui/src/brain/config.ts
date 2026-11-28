@@ -62,6 +62,12 @@ export interface BrainConfig {
   skipPhoneApprovals?: boolean;
   /** Service Account JSON (Vertex AI on mobile). */
   vertexServiceAccountJson?: string;
+  /**
+   * Up to two preferred music app names, in priority order (e.g. ["Spotify", "Gaana"]).
+   * play_media names the first one when the user doesn't say an app; the operator
+   * loop opens and searches whichever app is actually named — no app is special-cased.
+   */
+  musicApps?: string[];
 }
 
 export const DEFAULT_CONFIG: BrainConfig = {

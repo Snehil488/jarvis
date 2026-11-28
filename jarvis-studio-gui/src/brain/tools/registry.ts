@@ -271,14 +271,13 @@ export function toolPalette(cfg: Cfg, opts: PaletteOpts = {}): ToolDeclaration[]
     ),
     fn(
       "play_media",
-      "Play a song, artist, album or playlist on Spotify or YouTube Music, in one step. " +
+      "Play a song, artist, album or playlist on a music app, in one step. " +
         "Reports whether audio actually started.",
       {
         query: str("What to play, e.g. 'Back in Black by AC/DC'."),
-        app: str("Which app. Omit for whichever is installed (Spotify first).", [
-          "spotify",
-          "youtube_music",
-        ]),
+        app: str(
+          "Which app to play it in, e.g. 'Spotify'. Omit to use the user's preferred app.",
+        ),
       },
       ["query"],
     ),

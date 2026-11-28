@@ -57,6 +57,19 @@ describe("TV by sight — look", () => {
     const none = await lookAtTv(fakeTv([{}]).shell, "", sight([]));
     expect(none).toMatchObject({ ok: false, error: "no_vision" });
   });
+
+  it("retries once after a bad screenshot instead of failing on a one-off read glitch", async () => {
+    const tv = fakeTv([{ ok: false, summary: "The TV's screenshot couldn't be read." }, {}]);
+    const r = await lookAtTv(tv.shell, "what's on?", sight(["Something."]));
+    expect(r).toEqual({ ok: true, summary: "Something." });
+  });
+
+  it("still fails when the retry also comes back bad", async () => {
+    const bad = { ok: false, summary: "The TV's screenshot couldn't be read." };
+    const tv = fakeTv([bad, bad]);
+    const r = await lookAtTv(tv.shell, "what's on?", sight([]));
+    expect(r).toEqual({ ok: false, summary: bad.summary });
+  });
 });
 
 describe("TV by sight — task", () => {

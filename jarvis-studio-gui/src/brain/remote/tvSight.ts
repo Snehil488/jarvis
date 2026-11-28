@@ -15,7 +15,18 @@
  */
 
 import type { ToolResult } from "../types";
-import { appLabel, Tv, TvUnreachable, type TvShell } from "./tv";
+import { appLabel, Tv, TvUnreachable, type TvCapture, type TvShell } from "./tv";
+
+/** One retry, after a short wait, before treating a capture failure as real. Most
+ *  "screenshot couldn't be read" results are a one-off ADB hiccup (TV mid-wake, a
+ *  dropped socket from standby) rather than the TV being genuinely unreachable, so a
+ *  single bad frame shouldn't abort an otherwise healthy look or multi-step task. */
+async function captureRetrying(shell: TvShell, sight: Sight): Promise<TvCapture> {
+  const first = await shell.capture!();
+  if (first.ok) return first;
+  await sight.wait(400);
+  return shell.capture!();
+}
 
 /** Everything the loop needs from the outside world (tests pass fakes). */
 export interface Sight {
@@ -177,7 +188,7 @@ export async function lookAtTv(
   try {
     if ((await tv.wakefulness()) !== "Awake")
       return { ok: true, summary: "The TV is off (in standby)." };
-    const shot = await shell.capture();
+    const shot = await captureRetrying(shell, sight);
     if (!shot.ok) return { ok: false, summary: shot.summary || "I couldn't see the TV's screen." };
     const app = appLabel(await tv.focusedPackage()) || "an app";
     if (shot.blocked) {
@@ -237,7 +248,7 @@ export async function runTvTask(shell: TvShell, goal: string, sight: Sight): Pro
     for (let step = 0; step < MAX_STEPS; step++) {
       if (sight.shouldStop?.()) return stopped();
       if (now() > deadline) return fail("That's taking too long on the TV — I've stopped for now.");
-      const shot = await shell.capture();
+      const shot = await captureRetrying(shell, sight);
       if (!shot.ok) return fail(shot.summary || "I couldn't see the TV's screen.");
       const app = appLabel(await tv.focusedPackage());
       const hidden = shot.blocked;

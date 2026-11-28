@@ -143,9 +143,25 @@ describe("media search recovery", () => {
     const spec = { type: "play_media", query: "lofi instrumental", app: "spotify" };
     expect((await dispatch(spec, deps)).error).toBe("accessibility_disabled");
     expect(isEnabled).toHaveBeenCalledOnce();
+    expect(device).not.toHaveBeenCalled();
     isEnabled.mockClear();
     expect(await dispatch(spec, { ...deps, onlyTools: new Set(["play_media"]) })).toEqual(failure);
     expect(isEnabled).not.toHaveBeenCalled();
+    expect(device).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to the user's preferred music app when the model didn't name one", async () => {
+    const deps = makeDeps(undefined);
+    deps.config = { ...deps.config, musicApps: ["Gaana", "Spotify"] };
+    const device = vi.fn(async () => ({ ok: true, summary: "Playing" }));
+    deps.platform.direct = { device } as unknown as Platform["direct"];
+    const spec = { type: "play_media", query: "lofi instrumental" };
+    await dispatch(spec, { ...deps, onlyTools: new Set(["play_media"]) });
+    expect(device).toHaveBeenCalledWith({
+      action: "play",
+      query: "lofi instrumental",
+      app: "Gaana",
+    });
   });
 });
 

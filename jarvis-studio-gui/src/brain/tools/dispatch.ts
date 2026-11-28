@@ -483,21 +483,25 @@ async function dispatchInner(spec: ActionSpec, deps: DispatchDeps): Promise<Tool
     case "play_media": {
       const query = String(spec.query ?? "").trim();
       if (!query) return { ok: false, summary: "What should I play, sir?" };
-      const app = String(spec.app ?? "");
-      const result = await platform.direct.device({ action: "play", query, app });
-      if (
-        result.error !== "not_playing" ||
-        deps.shouldStopPhoneTask?.() ||
-        (deps.onlyTools && !deps.onlyTools.has("phone_task"))
-      )
-        return result;
-      // Spotify may accept playFromSearch yet stay paused. Continue the SAME
-      // requested play action through the existing native operator, not a blind
-      // media-play key that could resume the old track and claim the new query.
+      // One path for every music app: no app gets a hardcoded fast path, so any
+      // app the user names (or configures in Settings) works the same way.
+      const requested = String(spec.app ?? "").trim();
+      const preferred = (deps.config.musicApps ?? []).filter(Boolean);
+      const app = requested || preferred[0] || "";
+      // A restricted PC/WhatsApp scope (no phone_task offered) gets media-key
+      // control only — it must never escalate into the full accessibility operator.
+      if (deps.onlyTools && !deps.onlyTools.has("phone_task")) {
+        return platform.direct.device({ action: "play", query, app });
+      }
+      const appNote = app
+        ? `in ${app}`
+        : preferred.length > 1
+          ? `in ${preferred.join(" or ")} (whichever is installed)`
+          : "in the installed music app";
       return runPhone(
         deps,
-        `Play the requested media ${JSON.stringify(query)} in ${app || "the installed music app"}. ` +
-          "Use the app's search and select a matching result. Verify actual playback and its title; resuming an unrelated old track does not complete this request.",
+        `Play the requested media ${JSON.stringify(query)} ${appNote}. ` +
+          "Open the app, use its search and select a matching result. Verify actual playback and its title; resuming an unrelated old track does not complete this request.",
       );
     }
     case "message":

@@ -286,6 +286,7 @@ function toBrainConfig(stored) {
     calendarSync: stored.calendarSync !== false,
     // Same convention — falling back to a working model is the default.
     autoSwitchModels: stored.autoSwitchModels !== false,
+    musicApps: Array.isArray(stored.musicApps) ? stored.musicApps : [],
   };
 }
 
@@ -497,6 +498,10 @@ export function useBrain() {
   const requestPhoneStop = useCallback(() => {
     phoneTaskStopRef.current = true;
   }, []);
+  // One short spoken line when a phone/TV task starts (not per step — see
+  // announceTaskStart below), de-duped per task id so a mid-task event replay
+  // never speaks it twice.
+  const announcedTasksRef = useRef(new Set());
 
   // ── Consequential-action approval (R2/R3) ───────────────────────────────────
   // The operator classifies each action's risk and refuses to run an R2 (external
@@ -549,8 +554,19 @@ export function useBrain() {
     }
     if (ev.event === "agent_task" && (ev.data?.kind === "phone" || ev.data?.kind === "tv")) {
       phoneTaskStopRef.current = false;
+      const id = ev.data?.id;
+      if (id && !announcedTasksRef.current.has(id)) {
+        announcedTasksRef.current.add(id);
+        void announceTaskStart();
+      }
+    }
+    if (ev.event === "agent_task_end" && ev.data?.id) {
+      announcedTasksRef.current.delete(ev.data.id);
     }
     setAgentTasks((prev) => reduceTaskCenterAgentEvent(prev, ev));
+    // announceTaskStart is declared further down (near `speak`) but only invoked
+    // here, never read at render time, so it's safe despite the lexical order —
+    // deliberately left out of deps to avoid a TDZ reference during this render.
   }, []);
 
   const phoneTaskActive = agentTasks.some(
@@ -1525,6 +1541,7 @@ export function useBrain() {
       wa_mode: WA_MODES.has(stored.waMode) ? stored.waMode : "off",
       wa_allowed: typeof stored.waAllowed === "string" ? stored.waAllowed : "",
       wa_access: waAccess,
+      music_apps: Array.isArray(stored.musicApps) ? stored.musicApps : [],
     };
   }, [hasKey, secretsReady, stored, availableModels, routing, waAccess, pcVersion]);
 
@@ -1989,6 +2006,13 @@ export function useBrain() {
         }
         if (typeof cfg.auto_switch_models === "boolean")
           next.autoSwitchModels = cfg.auto_switch_models;
+        if (Array.isArray(cfg.music_apps)) {
+          next.musicApps = cfg.music_apps
+            .filter((a) => typeof a === "string")
+            .map((a) => a.trim())
+            .filter(Boolean)
+            .slice(0, 2);
+        }
         saveStored(next);
         return next;
       });
@@ -2466,6 +2490,22 @@ export function useBrain() {
       });
     } finally {
       if (!busyRef.current && !listeningRef.current) setStatus("idle");
+    }
+  }, []);
+
+  // One short spoken line when a phone/TV task starts (see onAgentEvent) — not
+  // per step, just enough so a multi-step task isn't silent until the end.
+  // Restores "thinking" rather than "idle": the task itself is still running.
+  const announceTaskStart = useCallback(async () => {
+    if (mutedRef.current) return;
+    try {
+      setStatus("speaking");
+      await webSpeechTTS.speak("Working on it, sir.", {
+        lang: normalizeSpeechLanguage(storedRef.current.language),
+        voice: storedRef.current.voicePreset || "device",
+      });
+    } finally {
+      if (busyRef.current) setStatus("thinking");
     }
   }, []);
 
