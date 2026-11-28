@@ -23,8 +23,9 @@ jobs:
         working-directory: jarvis-studio-gui
         run: |
           mkdir -p src-tauri/tauri-plugin-phone/android/libs
-          curl -fL --retry 3 -o src-tauri/tauri-plugin-phone/android/libs/sherpa-onnx-1.12.35.aar \
-            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.35/sherpa-onnx-1.12.35.aar
+          curl -fL --retry 3 -o src-tauri/tauri-plugin-phone/android/libs/sherpa-onnx-static-link-onnxruntime-1.12.35.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.35/sherpa-onnx-static-link-onnxruntime-1.12.35.aar
+          zip -d src-tauri/tauri-plugin-phone/android/libs/sherpa-onnx-static-link-onnxruntime-1.12.35.aar "jni/*/libonnxruntime.so" || true
       - name: Signing key
         working-directory: jarvis-studio-gui
         env:
