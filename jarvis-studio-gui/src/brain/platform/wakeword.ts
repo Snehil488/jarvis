@@ -337,7 +337,7 @@ export class WakeWordListener {
       // The engine keeps running through a command; this only revives one that died.
       if (this.on) {
         try {
-          await invoke("plugin:phone|start_wake_word");
+          await withTimeout(invoke("plugin:phone|start_wake_word"), 5000, "start_wake_word");
         } catch (e) {
           // Never silent. A resume can legitimately be refused while the app is
           // backgrounded (Android blocks starting a microphone foreground service

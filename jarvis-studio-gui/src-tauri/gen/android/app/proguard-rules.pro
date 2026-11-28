@@ -36,6 +36,12 @@
 -keep class com.rementia.openwakeword.** { *; }
 -dontwarn com.rementia.openwakeword.**
 
+# Sherpa-ONNX (offline TTS) looks up OfflineTtsConfig / model config fields by
+# name via JNI (GetObjectField). Without this keep rule, R8 strips/renames
+# those fields in release builds and libsherpa-onnx-jni.so aborts (fid == null).
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
+
 # Our own Tauri plugin package (com.jarvis.phone.*: PhonePlugin, the accessibility
 # service, WakeWordService, and every @InvokeArg args class). Tauri's OWN generated
 # rules (proguard-wry.pro) only keep com.jarvis.app.* -- this plugin's package was
