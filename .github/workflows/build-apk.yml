@@ -19,6 +19,18 @@ jobs:
       - name: Install packages
         working-directory: jarvis-studio-gui
         run: npm ci
+      - name: Signing key
+        working-directory: jarvis-studio-gui
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > src-tauri/gen/android/release.keystore
+            printf 'storeFile=../release.keystore\nkeyAlias=%s\npassword=%s\n' "$KEY_ALIAS" "$KEY_PASSWORD" \
+              > src-tauri/gen/android/keystore.properties
+          fi
       - name: Build APK
         working-directory: jarvis-studio-gui
         env:
