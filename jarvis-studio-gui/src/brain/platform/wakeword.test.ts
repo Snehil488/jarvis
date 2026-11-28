@@ -169,22 +169,30 @@ describe("heardWakePhrase", () => {
 
 describe("the one-clip command", () => {
   const WAV = btoa("RIFF....WAVEfmt "); // any bytes: the recogniser is mocked
-  type OnWake = (clip?: { wav: string; speech: boolean }) => Promise<void>;
+  type Clip = { wav: string; speech: boolean; followUp?: boolean };
+  type OnWake = (clip?: Clip) => Promise<void>;
 
   function listen(heard: string | Error) {
     const onCommand = vi.fn();
     const onError = vi.fn();
+    const onEmptyWake = vi.fn();
     const transcribe = vi.fn(async (_b: Blob, _o?: { prompt?: string }) => {
       if (heard instanceof Error) throw heard;
       return heard;
     });
-    const l = new WakeWordListener({ isBusy: () => false, onCommand, onError, transcribe });
+    const l = new WakeWordListener({
+      isBusy: () => false,
+      onCommand,
+      onError,
+      onEmptyWake,
+      transcribe,
+    });
     (l as unknown as { on: boolean }).on = true;
     const onWake = (l as unknown as { onWake: OnWake }).onWake.bind(l);
-    return { onWake, onCommand, onError, transcribe };
+    return { onWake, onCommand, onError, onEmptyWake, transcribe };
   }
 
-  async function run(onWake: OnWake, clip?: { wav: string; speech: boolean }) {
+  async function run(onWake: OnWake, clip?: Clip) {
     vi.useFakeTimers();
     const done = onWake(clip);
     await vi.advanceTimersByTimeAsync(5_000);
@@ -194,7 +202,7 @@ describe("the one-clip command", () => {
   it("keeps a one-breath command whole, from one transcription", async () => {
     const { onWake, onCommand, transcribe } = listen("Hey Jarvis, open YouTube.");
     await run(onWake, { wav: WAV, speech: true });
-    expect(onCommand).toHaveBeenCalledWith("open YouTube.");
+    expect(onCommand).toHaveBeenCalledWith("open YouTube.", { followUp: false });
     expect(transcribe).toHaveBeenCalledTimes(1);
     // The hint is the name alone: the command prompt names "Hey JARVIS", and Whisper can
     // echo its prompt on noise — which would pass every false wake.
@@ -209,11 +217,34 @@ describe("the one-clip command", () => {
     expect(onCommand).not.toHaveBeenCalled();
   });
 
-  it("never sends a clip with nothing said after the wake to the recogniser", async () => {
-    const { onWake, onCommand, transcribe } = listen("Hey Jarvis.");
+  it("answers a real wake with nothing after it (waited for the beep) instead of going quiet", async () => {
+    // Live 2026-11-28: two "Hey Jarvis" … beep … commands were cut off and dropped silently.
+    const { onWake, onCommand, onEmptyWake } = listen("Hey Jarvis.");
     await run(onWake, { wav: WAV, speech: false });
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(onEmptyWake).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays quiet on a false wake with nothing after it", async () => {
+    const { onWake, onEmptyWake } = listen("the harvest is late");
+    await run(onWake, { wav: WAV, speech: false });
+    expect(onEmptyWake).not.toHaveBeenCalled();
+  });
+
+  it("takes a follow-up answer as-is, with no Hey Jarvis and no wake hint", async () => {
+    const { onWake, onCommand, onEmptyWake, transcribe } = listen("Yes, the blue one.");
+    await run(onWake, { wav: WAV, speech: true, followUp: true });
+    expect(onCommand).toHaveBeenCalledWith("Yes, the blue one.", { followUp: true });
+    expect(transcribe.mock.calls[0]![1]).toEqual({ prompt: undefined });
+    expect(onEmptyWake).not.toHaveBeenCalled();
+  });
+
+  it("goes back to waiting when a follow-up gets no answer", async () => {
+    const { onWake, onCommand, onEmptyWake, transcribe } = listen("Thank you.");
+    await run(onWake, { wav: WAV, speech: false, followUp: true });
     expect(transcribe).not.toHaveBeenCalled();
     expect(onCommand).not.toHaveBeenCalled();
+    expect(onEmptyWake).not.toHaveBeenCalled();
   });
 
   it("drops a wake followed only by a silence hallucination", async () => {
@@ -242,7 +273,7 @@ describe("the one-clip command", () => {
     const { onWake, onCommand } = listen("Hey Jarvis set a timer for five minutes");
     await run(onWake, undefined);
     expect(polls).toBe(4);
-    expect(onCommand).toHaveBeenCalledWith("set a timer for five minutes");
+    expect(onCommand).toHaveBeenCalledWith("set a timer for five minutes", { followUp: false });
   });
 
   it("never stops the engine to take the microphone", async () => {

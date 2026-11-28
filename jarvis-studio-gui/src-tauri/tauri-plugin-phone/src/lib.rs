@@ -75,6 +75,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::start_wake_word,
             commands::stop_wake_word,
             commands::poll_wake_word,
+            commands::listen_now,
             commands::show_stop_overlay,
             commands::hide_stop_overlay,
             commands::poll_stop_overlay,

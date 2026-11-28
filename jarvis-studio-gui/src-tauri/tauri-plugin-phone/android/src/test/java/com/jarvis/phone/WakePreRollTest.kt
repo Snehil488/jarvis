@@ -22,8 +22,12 @@ class WakePreRollTest {
 
     /** Feed 80 ms chunks (1280 samples) of [pattern]: 'L' loud, '.' quiet. Returns the
      *  chunk index the capture ended on (-1 = never) and the capture. */
-    private fun run(pattern: String, seed: ShortArray = ShortArray(0)): Pair<Int, CommandCapture> {
-        val c = CommandCapture(seed, 16_000)
+    private fun run(
+        pattern: String,
+        seed: ShortArray = ShortArray(0),
+        followUp: Boolean = false,
+    ): Pair<Int, CommandCapture> {
+        val c = CommandCapture(seed, 16_000, followUp)
         pattern.forEachIndexed { i, ch ->
             if (c.add(ShortArray(1280) { i.toShort() }, ch == 'L')) return i to c
         }
@@ -48,6 +52,29 @@ class WakePreRollTest {
         val (end, c) = run("LL" + ".".repeat(18) + "LLLLLL" + ".".repeat(20))
         assertTrue(c.speech)
         assertEquals(25 + 13, end)
+    }
+
+    @Test
+    fun `waiting for the beep - a long wake tail then a 2 s pause still gets the command`() {
+        // Live 2026-11-28: "Hey Jarvis" … beep … command. The tail ran past the grace
+        // period, counted as speech, and 1 s of waiting ended the clip with no command.
+        val (end, c) = run("LLLLLL" + ".".repeat(25) + "LLLLLL" + ".".repeat(20))
+        assertTrue(c.speech)
+        assertEquals(36 + 13, end)
+    }
+
+    @Test
+    fun `follow-up - waits 8 s for the answer to start`() {
+        val (end, c) = run(".".repeat(120), followUp = true)
+        assertFalse(c.speech)
+        assertEquals(99, end) // 100 chunks = 8 s
+    }
+
+    @Test
+    fun `follow-up - an answer after a 5 s think is kept and ends 1 s after it`() {
+        val (end, c) = run(".".repeat(62) + "L".repeat(10) + ".".repeat(20), followUp = true)
+        assertTrue(c.speech)
+        assertEquals(71 + 13, end)
     }
 
     @Test

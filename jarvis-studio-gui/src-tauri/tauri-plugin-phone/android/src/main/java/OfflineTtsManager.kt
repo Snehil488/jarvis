@@ -53,9 +53,11 @@ internal object OfflineTtsManager {
         ),
         "piper_cori" to VoiceSpec(
             id = "piper_cori",
-            archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-high.tar.bz2",
+            // medium, not high: high is ~2x slower to synthesize on a phone CPU. Same ID, so
+            // the saved setting stays; modelDirFor() misses the new file and re-downloads.
+            archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-medium.tar.bz2",
             isKokoro = false,
-            modelFile = "en_GB-cori-high.onnx",
+            modelFile = "en_GB-cori-medium.onnx",
         ),
         "piper_alba" to VoiceSpec(
             id = "piper_alba",
@@ -73,7 +75,6 @@ internal object OfflineTtsManager {
             .build()
     }
 
-    private const val PERF = "JarvisPerf" // TEMP perf logs — remove before release
     private const val PREFS = "jarvis_offline_tts"
     private const val KEY_LAST = "last_preset"
 
@@ -89,6 +90,20 @@ internal object OfflineTtsManager {
     private var activeTrack: AudioTrack? = null
 
     private val END = ShortArray(0)
+
+    // A voice that makes audio slower than it plays (Kokoro on an S20 FE: 2-5x real time,
+    // live 2026-11-28) leaves long silences. Such voices go straight to Android TTS for
+    // the rest of this process.
+    private const val MAX_REALTIME_FACTOR = 1.5f
+    private val slowVoices = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
+    )
+
+    private fun tooSlow(genMs: Long, samples: Int, sampleRate: Int): Boolean {
+        if (sampleRate <= 0) return false
+        val audioMs = samples * 1000L / sampleRate
+        return audioMs >= 500 && genMs > audioMs * MAX_REALTIME_FACTOR
+    }
 
     fun isOfflinePreset(preset: String): Boolean =
         PRESETS.containsKey(preset.lowercase(Locale.ROOT))
@@ -113,18 +128,26 @@ internal object OfflineTtsManager {
 
     /** Loads the last-used voice in the background so the first reply skips model load. */
     fun warmUpLastUsed(context: Context) {
+        Thread { removeStaleModels(context) }.start()
         val preset = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_LAST, null) ?: return
         val spec = PRESETS[preset] ?: return
         Thread {
             val dir = modelDirFor(context, spec) ?: return@Thread
-            val t0 = System.currentTimeMillis()
             val tts = engineFor(spec, dir) ?: return@Thread
             try {
+                // Warm-up pass, then a timed one: the first call after load is inflated.
                 synchronized(genLock) { tts.generate(text = "Hi.", sid = spec.sid, speed = 1.0f) }
+                val g0 = System.currentTimeMillis()
+                val a = synchronized(genLock) {
+                    tts.generate(text = "Good morning, how can I help?", sid = spec.sid, speed = 1.0f)
+                }
+                if (tooSlow(System.currentTimeMillis() - g0, a.samples.size, a.sampleRate)) {
+                    slowVoices.add(spec.id)
+                    Log.w(TAG, "${spec.id} is slower than real time here; using Android TTS")
+                }
             } catch (_: Exception) {
             }
-            Log.i(PERF, "warm-up ${spec.id} ${System.currentTimeMillis() - t0}ms")
         }.start()
     }
 
@@ -134,11 +157,9 @@ internal object OfflineTtsManager {
         } else {
             engine = null
             loadedId = null
-            val t0 = System.currentTimeMillis()
             createEngine(spec, dir)?.also {
                 engine = it
                 loadedId = spec.id
-                Log.i(PERF, "engine load ${spec.id} ${System.currentTimeMillis() - t0}ms")
             }
         }
     }
@@ -183,10 +204,10 @@ internal object OfflineTtsManager {
             triggerDownloadAsync(context.applicationContext, spec)
             return false
         }
+        if (spec.id in slowVoices) return false
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_LAST, spec.id).apply()
 
-        val t0 = System.currentTimeMillis()
         val tts = engineFor(spec, modelDir) ?: return false
         if (isCancelled()) return true
 
@@ -195,6 +216,7 @@ internal object OfflineTtsManager {
         val sentences = splitSentences(text)
         val queue = java.util.concurrent.LinkedBlockingQueue<ShortArray>()
         val sampleRate = java.util.concurrent.atomic.AtomicInteger(0)
+        val abandoned = AtomicBoolean(false)
 
         val producer = Thread {
             try {
@@ -207,8 +229,17 @@ internal object OfflineTtsManager {
                         Log.w(TAG, "Offline TTS synthesis failed for ${spec.id}: ${e.message}")
                         break
                     }
-                    Log.i(PERF, "gen #$i ${s.length}ch -> ${audio.samples.size} samples in ${System.currentTimeMillis() - g0}ms")
                     if (audio.samples.isEmpty()) continue
+                    if (tooSlow(System.currentTimeMillis() - g0, audio.samples.size, audio.sampleRate)) {
+                        slowVoices.add(spec.id)
+                        // Nothing has played yet: hand the whole reply to Android TTS
+                        // rather than start a reply that will stall between sentences.
+                        if (i == 0) {
+                            Log.w(TAG, "${spec.id} slower than real time; falling back")
+                            abandoned.set(true)
+                            break
+                        }
+                    }
                     sampleRate.set(audio.sampleRate)
                     queue.put(toPcm16(audio.samples))
                 }
@@ -230,7 +261,6 @@ internal object OfflineTtsManager {
                     track = it
                     activeTrack = it
                     it.play()
-                    Log.i(PERF, "first audio after ${System.currentTimeMillis() - t0}ms (${sentences.size} sentences)")
                 }
                 var off = 0
                 while (off < pcm.size && !cancelled()) {
@@ -245,6 +275,7 @@ internal object OfflineTtsManager {
             }
             val t = track
             if (t == null) {
+                if (abandoned.get()) return false
                 Log.w(TAG, "Offline TTS generated 0 samples for ${spec.id}, falling back")
                 return false
             }
@@ -255,7 +286,6 @@ internal object OfflineTtsManager {
                 if ((t.playbackHeadPosition.toLong() and 0xFFFFFFFFL) >= framesWritten) break
                 Thread.sleep(30L)
             }
-            Log.i(PERF, "done total ${System.currentTimeMillis() - t0}ms")
             return true
         } catch (e: Exception) {
             Log.w(TAG, "Offline TTS playback failed for ${spec.id}: ${e.message}")
@@ -340,6 +370,18 @@ internal object OfflineTtsManager {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to init OfflineTts for ${spec.id}: ${e.message}", e)
             null
+        }
+    }
+
+    /** Deletes a downloaded voice whose model file no longer matches its preset (Cori
+     *  high → medium, 2026-11-28), so a swapped model doesn't keep ~100 MB on disk. */
+    private fun removeStaleModels(context: Context) {
+        for (spec in PRESETS.values) {
+            val base = File(context.filesDir, "offline_tts/${spec.id}")
+            if (base.isDirectory && !File(base, spec.modelFile).exists()) {
+                if (synchronized(downloading) { spec.id in downloading }) continue
+                if (base.deleteRecursively()) Log.i(TAG, "Removed outdated voice files for ${spec.id}")
+            }
         }
     }
 

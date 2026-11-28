@@ -906,6 +906,10 @@ describe("runTurn — answered about the phone without looking", () => {
       "can you check my notifications?",
       "any new messages?",
       "do I have unread texts",
+      // Live 2026-11-28: an invented Flipkart order, no tool call.
+      "tell my order status from Flipkart",
+      "where is my latest delivery",
+      "what's in my cart on Amazon",
     ]) {
       expect(answeredPhoneWithoutLooking(q, false), q).toBe(true);
     }
@@ -914,6 +918,7 @@ describe("runTurn — answered about the phone without looking", () => {
       "tell me a joke",
       "who won the match yesterday",
       "what's the phone number for Pizza Hut?",
+      "who founded Flipkart?",
     ]) {
       expect(answeredPhoneWithoutLooking(q, false), q).toBe(false);
     }

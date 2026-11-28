@@ -771,7 +771,9 @@ Two features already work around it the same way — **poll a monotonic sequence
   detection the engine keeps its own mic loop going (`CommandCapture` in `WakePreRoll.kt`,
   energy VAD — loud is 2× the room level (30th-percentile chunk of the 4 s before the wake,
   held for the command), speech is a run of ≥2 loud 80 ms chunks;
-  ends 1 s after speech, at 4 s with none, or at 10 s) and a later poll
+  ends 1 s after speech — 2.5 s while only the wake's tail has been heard (under 400 ms
+  loud), so "Hey Jarvis … beep … command" isn't cut — at 4 s with none, or at 10 s;
+  a `listen_now` follow-up has no grace and waits 8 s) and a later poll
   carries `preRoll` — one base64 WAV of the 3 s before the detection plus the command —
   and `speech` (false when nothing past the wake sounded like speech; JS then skips the
   recogniser). The engine is never stopped for a command, so "Hey Jarvis, open X" in one
@@ -837,7 +839,9 @@ by the brain now the loop is native; candidates for removal),
 app/system control (`open_app`, `close_app`, `open_url` — `http`/`https` only, since the
 URL is model-authored and injected page text can steer it — `set_volume`, `read_clipboard`,
 `open_system_settings`, `open_accessibility_settings`), TTS (`speak`, `stop_speaking`,
-`poll_speaking`), wake word (`start_wake_word`, `stop_wake_word`, `poll_wake_word`),
+`poll_speaking`), wake word (`start_wake_word`, `stop_wake_word`, `poll_wake_word`,
+`listen_now` — records a follow-up answer with no wake word, delivered as the next `seq`
+with `followUp: true`),
 STOP overlay (`show_stop_overlay`, `hide_stop_overlay`, `poll_stop_overlay`,
 `request_overlay_permission`), secrets (`config_secret_get/set/delete`), device identity
 (`identity_info`, `identity_sign_auth/envelope/pairing`,

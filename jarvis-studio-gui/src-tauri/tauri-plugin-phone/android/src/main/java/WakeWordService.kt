@@ -82,7 +82,7 @@ class WakeWordService : Service() {
         /** Detection [seq]'s clip — the wake plus the command after it — as a base64 WAV,
          *  for wakeword.ts to transcribe. [speech] is false when nothing past the wake word
          *  sounded like speech. In memory only; handed out once, or replaced by the next. */
-        class PreRoll(val seq: Int, val wavBase64: String, val speech: Boolean)
+        class PreRoll(val seq: Int, val wavBase64: String, val speech: Boolean, val followUp: Boolean = false)
 
         private var lastPreRoll: PreRoll? = null
 
@@ -107,6 +107,18 @@ class WakeWordService : Service() {
          *  failed 100% of the time until this was made non-blocking. */
         @Volatile
         var onStartResult: ((Boolean, String?) -> Unit)? = null
+
+        /** Record a command without the wake word, delivered as the next [wakeSeq] like a
+         *  detection (its clip has followUp=true). Beeps like a wake so the user knows to
+         *  talk. False when the engine isn't up or is mid-command. */
+        fun listenNow(context: Context): Boolean {
+            val m = instance?.manager ?: return false
+            if (!m.listenNow()) return false
+            wakeSeq.incrementAndGet()
+            playWakeCue(context)
+            android.util.Log.i(TAG, "listen-now (follow-up)")
+            return true
+        }
 
         /** Start (or no-op if already running) the wake-word foreground service. */
         fun launch(context: Context) {
@@ -185,12 +197,13 @@ class WakeWordService : Service() {
         },
         // Arrives once the command after its detection has ended (or the engine stops), for
         // the wake that detection counted — one detection at a time, both on the main thread.
-        onClip = { audio, speech ->
+        onClip = { audio, speech, followUp ->
             offerPreRoll(
                 PreRoll(
                     wakeSeq.get(),
                     android.util.Base64.encodeToString(pcm16Wav(audio, 16_000), android.util.Base64.NO_WRAP),
                     speech,
+                    followUp,
                 ),
             )
         },

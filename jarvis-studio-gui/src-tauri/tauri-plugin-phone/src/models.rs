@@ -144,6 +144,9 @@ pub struct WakeStateResponse {
     pub pre_roll: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech: Option<bool>,
+    /// The clip came from listen_now (a follow-up), not a wake: no "Hey Jarvis" in it.
+    #[serde(default, rename = "followUp", skip_serializing_if = "Option::is_none")]
+    pub follow_up: Option<bool>,
 }
 
 /// Polled TTS state so JS can hold "speaking" (and anything gated on it, like the

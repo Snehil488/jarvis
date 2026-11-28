@@ -99,7 +99,10 @@ export interface WakeWordOpts {
   transcribe?: (blob: Blob, o?: { prompt?: string }) => Promise<string>;
   isBusy: () => boolean;
   onStatus?: (s: "listening" | "idle") => void;
-  onCommand: (text: string) => void;
+  /** `followUp`: spoken after listenForFollowUp() (an answer, or after "Yes?"), not a wake. */
+  onCommand: (text: string, o?: { followUp?: boolean }) => void;
+  /** "Hey Jarvis" was heard with no command after it (paused too long, or said alone). */
+  onEmptyWake?: () => void;
   onError?: (msg: string) => void;
   onFatal?: (msg: string) => void;
 }
@@ -143,6 +146,8 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 interface Clip {
   wav: string;
   speech: boolean;
+  /** From listen_now: no wake word in it, so the transcript is the command as-is. */
+  followUp?: boolean;
 }
 
 export class WakeWordListener {
@@ -254,7 +259,13 @@ export class WakeWordListener {
       void invoke("plugin:phone|start_wake_word").catch(() => {});
       return;
     }
-    type WakeState = { seq?: number; listening?: boolean; preRoll?: string; speech?: boolean };
+    type WakeState = {
+      seq?: number;
+      listening?: boolean;
+      preRoll?: string;
+      speech?: boolean;
+      followUp?: boolean;
+    };
     let st: WakeState | null = null;
     try {
       st = (await invoke("plugin:phone|poll_wake_word")) as WakeState;
@@ -267,7 +278,11 @@ export class WakeWordListener {
       this.lastSeq = seq; // first poll: baseline, don't react to pre-existing detections
     } else if (seq > this.lastSeq) {
       this.lastSeq = seq;
-      void this.onWake(st.preRoll ? { wav: st.preRoll, speech: st.speech !== false } : undefined);
+      void this.onWake(
+        st.preRoll
+          ? { wav: st.preRoll, speech: st.speech !== false, followUp: st.followUp === true }
+          : undefined,
+      );
       return;
     }
     if (st.listening) {
@@ -296,9 +311,11 @@ export class WakeWordListener {
     try {
       const c = clip ?? (await this.fetchClip());
       this.opts.onStatus?.("idle");
-      // No clip (a lost reply), or nothing said after the wake: don't pay the recogniser
-      // to invent a phantom command.
-      if (!c || !c.speech || !this.on) return;
+      // No clip (a lost reply), or nothing said: don't pay the recogniser to invent a
+      // phantom command. A wake with nothing after it still gets transcribed below, to
+      // check "Hey Jarvis" was really said before answering "Yes?".
+      if (!c || !this.on) return;
+      if (c.followUp && !c.speech) return; // no answer to the follow-up: back to waiting
 
       let text = "";
       try {
@@ -306,15 +323,14 @@ export class WakeWordListener {
         // The hint omits the greeting ("Hey"), never the command prompt's "Hey JARVIS":
         // Whisper can echo its prompt, and an echo without a greeting cannot pass the
         // wake check on its own.
-        const wakePrompt =
-          this.opts.language === "hinglish"
+        const wakePrompt = c.followUp
+          ? undefined
+          : this.opts.language === "hinglish"
             ? "Jarvis, open WhatsApp, mera alarm set karo"
             : this.opts.language === "hi"
               ? "जार्विस, मेरा अलार्म सेट करो"
               : "Jarvis";
-        const sttT0 = Date.now(); // TEMP perf log — remove before release
         text = await this.transcribeBlob(wav, { prompt: wakePrompt });
-        console.info(`[perf] stt ${Date.now() - sttT0}ms`); // TEMP perf log
       } catch (e) {
         this.opts.onError?.((e as Error)?.message || String(e));
         return;
@@ -323,7 +339,7 @@ export class WakeWordListener {
       // The on-device model also fires on conversation that only sounds close (live
       // 2026-09-26), and its scores can't tell them apart: genuine wakes on this phone
       // scored as low as 0.37. So a command counts only if "Hey Jarvis" is in the clip.
-      const clean = commandAfterWake(text);
+      const clean = c.followUp ? stripWake(text) : commandAfterWake(text);
       if (clean === null) {
         console.info(`[wake] ignored — no "Hey Jarvis" in the clip: "${text.slice(0, 60)}"`);
         return;
@@ -331,9 +347,12 @@ export class WakeWordListener {
       // Drop empty commands and Whisper's stock silence hallucinations ("thank you",
       // "thanks for watching", …) so a wake with no real command doesn't fire a phantom turn.
       if (clean && !isNoiseTranscript(clean) && this.on) {
-        console.info(`[perf] command dispatched t=${Date.now()}`); // TEMP perf log
-        this.opts.onCommand(clean);
+        this.opts.onCommand(clean, { followUp: !!c.followUp });
         await this.settle();
+      } else if (!c.followUp && this.on && (!clean || isNoiseTranscript(clean))) {
+        // "Hey Jarvis" really was said, with nothing after it. Live 2026-11-28: waiting
+        // for the beep cut two commands off; answering "Yes?" and listening recovers.
+        this.opts.onEmptyWake?.();
       }
     } finally {
       this.handling = false;
@@ -379,8 +398,9 @@ export class WakeWordListener {
           invoke("plugin:phone|poll_wake_word"),
           POLL_STUCK_MS,
           "wake poll",
-        )) as { preRoll?: string; speech?: boolean } | null;
-        if (st?.preRoll) return { wav: st.preRoll, speech: st.speech !== false };
+        )) as { preRoll?: string; speech?: boolean; followUp?: boolean } | null;
+        if (st?.preRoll)
+          return { wav: st.preRoll, speech: st.speech !== false, followUp: st.followUp === true };
       } catch {
         // try again
       }
@@ -441,4 +461,22 @@ export function syncWakeWord(opts: WakeWordOpts | null): void {
   current = new WakeWordListener(opts);
   currentSig = sig;
   current.start();
+}
+
+/**
+ * Listen once for a command without "Hey Jarvis" — after JARVIS asks a question, or
+ * answers an empty wake with "Yes?". Uses the wake engine's own mic (listen_now), so the
+ * phone never enters call mode; the clip comes back through the usual poll as a
+ * follow-up. False when the engine isn't running or is mid-command.
+ */
+export async function listenForFollowUp(): Promise<boolean> {
+  if (!inTauri() || !current) return false;
+  try {
+    const r = (await withTimeout(invoke("plugin:phone|listen_now"), 3000, "listen_now")) as {
+      ok?: boolean;
+    } | null;
+    return Boolean(r?.ok);
+  } catch {
+    return false;
+  }
 }

@@ -1,5 +1,22 @@
 # Status
 
+**2026-11-28 — Voice speed and hands-free fixes (feat/hinglish-voice-support, built in CI,
+partly live on the S20 FE):**
+offline TTS now plays sentence by sentence on a `USAGE_MEDIA` `MODE_STREAM` track (was
+`USAGE_ASSISTANT`, which Samsung rerouted to the earpiece after the tap-mic's
+`VOICE_COMMUNICATION` capture — that mic now has echo cancellation/noise suppression off).
+**Live:** Alba (Piper medium) synthesizes at ~0.25× real time, first audio ~1 s after the
+reply; Kokoro measured 2–5× real time on this phone, so a voice slower than 1.5× real time
+now falls back to Android TTS. Cori switched high → medium (stale model files are deleted
+at start). The last-used voice is preloaded at launch. The temporary timing logs are removed, and
+release builds now strip `Log.d`/`Log.v` via R8 (`proguard-rules.pro`): openWakeWord's two
+per-frame lines were 94% of the app's logcat (28,136 of 29,771 lines in one session). Source-only, not yet on a device: app-data
+questions ("my order status from Flipkart") force a phone check; a saved routine's name
+loads the routine tools; a 2.5 s pause is allowed between the wake and the command; an
+empty wake says "Yes Sir, did you say something?" and listens; a spoken reply ending in a
+question listens 8 s for the answer (`listen_now`). JS tests could not be run locally
+(no node_modules); Kotlin recording rules were checked by simulation.
+
 **2026-11-08 — Signed Android release candidate 2.5.6-rc.3:**
 created `JARVIS-v2.5.6-rc.3-arm64.apk` locally with build number 2005008,
 including the tool execution and chat activity changes below. The 52,570,032-byte

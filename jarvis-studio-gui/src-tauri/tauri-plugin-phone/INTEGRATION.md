@@ -47,7 +47,7 @@ touching all four — and nothing else. **Don't build a second path.**
 - Apps & system: `open_app`, `close_app`, `open_url`, `set_volume`, `read_clipboard`,
   `open_system_settings`, `open_accessibility_settings`
 - Speech: `speak`, `stop_speaking`, `poll_speaking`
-- Wake word: `start_wake_word`, `stop_wake_word`, `poll_wake_word`
+- Wake word: `start_wake_word`, `stop_wake_word`, `poll_wake_word`, `listen_now` (follow-up, no wake word)
 - STOP overlay: `show_stop_overlay`, `hide_stop_overlay`, `poll_stop_overlay`,
   `request_overlay_permission`
 - Secrets: `config_secret_set`, `config_secret_get`, `config_secret_delete`

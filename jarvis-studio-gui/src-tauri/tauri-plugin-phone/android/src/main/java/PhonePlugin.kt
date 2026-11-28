@@ -939,8 +939,17 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         WakeWordService.takePreRoll(seq)?.let {
             res.put("preRoll", it.wavBase64)
             res.put("speech", it.speech)
+            res.put("followUp", it.followUp)
         }
         invoke.resolve(res)
+    }
+
+    /** Listen for a command without "Hey Jarvis" (a follow-up answer). The clip arrives
+     *  through [pollWakeWord] like a detection's, flagged followUp. */
+    @Command
+    fun listenNow(invoke: Invoke) {
+        val ok = WakeWordService.listenNow(activity.applicationContext)
+        invoke.resolve(result(ok, if (ok) "listening" else "wake engine not ready"))
     }
 
     // ── Cross-app floating STOP overlay ──────────────────────────────────────────

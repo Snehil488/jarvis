@@ -23,7 +23,7 @@ import {
 import { dispatch, informationOnly, type DispatchDeps } from "./tools/dispatch";
 import { createStore, type MemoryStore } from "./memory/store";
 import { playbooksPromptHint } from "./memory/playbooks";
-import { routinesPromptHint } from "./schedule/routines";
+import { mentionsRoutine, routinesPromptHint } from "./schedule/routines";
 import { LocationService } from "./tools/location";
 import { androidPlatform, type Platform } from "./platform";
 import { runTurn } from "./loop";
@@ -447,6 +447,7 @@ export function createBrain(opts: BrainOptions = {}): Brain {
       fullTools,
       new Set([
         ...groupsFor(objective),
+        ...(mentionsRoutine(objective) ? ["planner"] : []),
         ...(includeConversation ? recentGroups.flatMap((g) => [...g]) : []),
         ...(scope?.groups ?? []),
       ]),

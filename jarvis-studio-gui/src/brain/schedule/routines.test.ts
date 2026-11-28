@@ -12,6 +12,7 @@ import {
   dueRoutines,
   listRoutines,
   markRoutineRan,
+  mentionsRoutine,
   removeRoutine,
   homeRoutines,
   routineAlarms,
@@ -224,6 +225,17 @@ describe("routinesPromptHint", () => {
   });
   it("is empty with no routines", () => {
     expect(routinesPromptHint()).toBe("");
+  });
+});
+
+describe("mentionsRoutine", () => {
+  it("spots a saved routine's name with no planner keyword in it", () => {
+    // Live 2026-11-28: "Delivery incoming." left manage_routine out of the palette.
+    addRoutine({ name: "delivery incoming", prompt: "pre-approve a delivery in MyGate" });
+    expect(mentionsRoutine("Delivery incoming.")).toBe(true);
+    expect(mentionsRoutine("hey, delivery  incoming!")).toBe(true);
+    expect(mentionsRoutine("is a delivery coming today?")).toBe(false);
+    expect(mentionsRoutine("deliveryincoming")).toBe(false);
   });
 });
 

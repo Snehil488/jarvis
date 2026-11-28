@@ -1025,14 +1025,14 @@ export default function Settings({
                 value={voicePreset}
                 onChange={(e) => setVoicePreset(e.target.value)}
               >
-                <option value="device">Device Default (Android TTS)</option>
-                <option value="kokoro_lewis">Jarvis — Kokoro Lewis (Offline)</option>
-                <option value="piper_northern">Jarvis — Piper Northern Male (Offline)</option>
-                <option value="piper_cori">Friday — Piper Cori High (Offline)</option>
-                <option value="piper_alba">Friday — Piper Alba (Offline)</option>
+                <option value="device">Device Default</option>
+                <option value="kokoro_lewis">Jarvis — Lewis</option>
+                <option value="piper_northern">Jarvis — Northern</option>
+                <option value="piper_cori">Friday — Cori</option>
+                <option value="piper_alba">Friday — Alba</option>
               </select>
               <p className="sp-desc">
-                Offline voices download once (~67–115 MB) on first use and then run 100% locally.
+                Voices download once (~60–115 MB) on first use, then run on the phone.
                 Hindi/Hinglish replies always use Android Hindi TTS.
               </p>
             </Field>

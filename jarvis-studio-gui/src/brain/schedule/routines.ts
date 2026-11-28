@@ -321,6 +321,18 @@ export function routinesPromptHint(): string {
   );
 }
 
+/** The user's words name a saved routine. The planner tools are loaded by keyword, and a
+ *  routine's own name ("delivery incoming", live 2026-11-28) rarely contains one, so the
+ *  model was told the routine existed but had no manage_routine to run it with. */
+export function mentionsRoutine(text: string): boolean {
+  const norm = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  const said = norm(text ?? "");
+  return load().some((r) => {
+    const name = norm(r.name);
+    return name.trim().length > 0 && said.includes(name);
+  });
+}
+
 /** The turn a run hands the brain. */
 export function routineTurn(r: Routine): string {
   return `Run my routine “${r.name}”. Do these now with your tools, in order, and tell me what actually happened: ${r.prompt}`;

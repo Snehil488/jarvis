@@ -53,7 +53,7 @@ import { nativeTvShell, normMac, parseLink, tvAddresses } from "../brain/remote/
 import { RemoteScreen } from "../brain/remote/webrtcScreen";
 import { invoke } from "@tauri-apps/api/core";
 import { authenticate, checkStatus } from "@tauri-apps/plugin-biometric";
-import { webSpeechTTS } from "../brain/platform/webspeech";
+import { endsWithQuestion, speechWasStopped, webSpeechTTS } from "../brain/platform/webspeech";
 import {
   MicRecorder,
   normalizeAutoStopSec,
@@ -61,6 +61,7 @@ import {
   transcribe,
 } from "../brain/platform/stt";
 import {
+  listenForFollowUp,
   normalizeWakeRange,
   normalizeWakeSensitivity,
   setWakeRange,
@@ -1561,8 +1562,10 @@ export function useBrain() {
   // `display` is what the user's bubble shows when it isn't what the brain gets — a
   // routine run sends its steps but reads "Run bedtime". It's saved with the turn.
   // `photo` is a JPEG data URL the user attached (see sendUpload).
+  // `voice`: the user spoke this turn, so a reply ending in a question listens for the
+  // answer (no "Hey Jarvis" needed).
   const sendMessage = useCallback(
-    async (text, display, photo, targetPc = false) => {
+    async (text, display, photo, targetPc = false, voice = false) => {
       const t = (text || "").trim();
       if (!t || busyRef.current || !brainRef.current) return;
       phoneTaskStopRef.current = false;
@@ -1584,6 +1587,7 @@ export function useBrain() {
         spoken = publicChatError(err);
         await chat.finish(spoken);
       }
+      let askedBack = false;
       try {
         if (!mutedRef.current && spoken) {
           setStatus("speaking");
@@ -1591,8 +1595,12 @@ export function useBrain() {
             lang: normalizeSpeechLanguage(storedRef.current.language),
             voice: storedRef.current.voicePreset || "device",
           });
+          // Only once the voice has really finished (or JARVIS would hear itself), and
+          // never after STOP.
+          askedBack = voice && endsWithQuestion(spoken) && !speechWasStopped() && !phoneTaskStopRef.current;
         }
       } finally { busyRef.current = false; setStatus("idle"); }
+      if (askedBack) void listenForFollowUp();
     }, [beginChat],
   );
 
@@ -2415,9 +2423,28 @@ export function useBrain() {
               if (s === "listening") setStatus("listening");
               else setStatus((cur) => (cur === "listening" ? "idle" : cur));
             },
-            onCommand: (text) => {
-              setWakeTriggered((n) => n + 1);
-              void sendMessage(text);
+            onCommand: (text, o) => {
+              if (!o?.followUp) setWakeTriggered((n) => n + 1);
+              void sendMessage(text, undefined, undefined, false, true);
+            },
+            // "Hey Jarvis" with nothing after it: answer and listen, rather than go quiet.
+            onEmptyWake: () => {
+              if (busyRef.current) return;
+              void (async () => {
+                if (!mutedRef.current) {
+                  setStatus("speaking");
+                  try {
+                    await webSpeechTTS.speak("Yes Sir, did you say something?", {
+                      lang: normalizeSpeechLanguage(storedRef.current.language),
+                      voice: storedRef.current.voicePreset || "device",
+                    });
+                  } finally {
+                    setStatus("idle");
+                  }
+                  if (speechWasStopped()) return;
+                }
+                void listenForFollowUp();
+              })();
             },
             onError: (msg) => pushWarning(`Wake word: ${msg}`),
             onFatal: (msg) => pushWarning(`“Hey Jarvis” stopped: ${msg}`),

@@ -38,7 +38,12 @@ class PreRollRing(private val capacity: Int) {
  * pre-roll, so one clip holds "Hey Jarvis" and the command (one transcription, which also
  * serves as the wake check). Ends on a pause after speech, no speech at all, or a ceiling.
  */
-class CommandCapture(seed: ShortArray, private val sampleRate: Int) {
+class CommandCapture(
+    seed: ShortArray,
+    private val sampleRate: Int,
+    /** A follow-up listen (no wake word): no wake tail to skip, and longer to start. */
+    val followUp: Boolean = false,
+) {
     companion object {
         /** The model fires before "Jarvis" has ended; loud audio this soon is its tail. */
         const val GRACE_MS = 300L
@@ -46,15 +51,28 @@ class CommandCapture(seed: ShortArray, private val sampleRate: Int) {
          *  single blips added up to "speech" and kept a silent wake recording for 6–8 s). */
         const val MIN_RUN_CHUNKS = 2
         const val SILENCE_MS = 1_000L
+        /** Pause allowed before the command proper starts. "Hey Jarvis" … beep … "open X":
+         *  the tail of "Jarvis" counted as speech, so 1 s of waiting for the beep ended the
+         *  clip with no command in it (live 2026-11-28, two wakes in a row dropped). */
+        const val FIRST_PAUSE_MS = 2_500L
+        /** Loud time after the grace period that marks the command as started, not just a
+         *  long tail of "Jarvis"/the beep. One breath ("open YouTube") is well past it. */
+        const val COMMAND_STARTED_MS = 400L
         const val NO_SPEECH_MS = 4_000L
         const val MAX_MS = 10_000L
+        /** How long a follow-up waits for the user to start answering (user's pick). */
+        const val FOLLOW_UP_NO_SPEECH_MS = 8_000L
     }
+
+    private val graceMs = if (followUp) 0L else GRACE_MS
+    private val noSpeechMs = if (followUp) FOLLOW_UP_NO_SPEECH_MS else NO_SPEECH_MS
 
     private val buf = ShortArray(seed.size + (sampleRate * MAX_MS / 1000).toInt()).also { seed.copyInto(it) }
     private var size = seed.size
     private var afterWake = 0L // samples since the wake
     private var run = 0 // consecutive loud chunks
     private var lastLoudMs = 0L
+    private var loudMs = 0L // total loud time after the grace period
 
     /** Whether anything past the wake word sounded like speech. */
     var speech = false
@@ -68,12 +86,14 @@ class CommandCapture(seed: ShortArray, private val sampleRate: Int) {
         afterWake += chunk.size
         val ms = afterWake * 1000 / sampleRate
         run = if (loud) run + 1 else 0
-        if (run >= MIN_RUN_CHUNKS && ms > GRACE_MS) {
+        if (run >= MIN_RUN_CHUNKS && ms > graceMs) {
+            loudMs += chunk.size * 1000L / sampleRate
             lastLoudMs = ms
             speech = true
         }
+        val pause = if (loudMs >= COMMAND_STARTED_MS) SILENCE_MS else FIRST_PAUSE_MS
         return ms >= MAX_MS || size == buf.size ||
-            if (speech) ms - lastLoudMs >= SILENCE_MS else ms >= NO_SPEECH_MS
+            if (speech) ms - lastLoudMs >= pause else ms >= noSpeechMs
     }
 
     fun audio(): ShortArray = buf.copyOf(size)

@@ -45,7 +45,7 @@ class WakeWordManager(
     /** The latest detection's clip: up to 3 s before it plus the command that followed,
      *  until [CommandCapture] heard it end or [stop]. `speech` is false when nothing past
      *  the wake word sounded like speech. */
-    private val onClip: (audio: ShortArray, speech: Boolean) -> Unit,
+    private val onClip: (audio: ShortArray, speech: Boolean, followUp: Boolean) -> Unit,
 ) {
     companion object {
         private const val TAG = "JarvisWW"
@@ -119,6 +119,17 @@ class WakeWordManager(
         noise.hold()
     }
 
+    /** Record a command with no wake word (a follow-up answer, or after "Yes?"), from the
+     *  same mic stream. No pre-roll: it would hold the tail of JARVIS's own reply.
+     *  False when the engine isn't running or a command is already being recorded. */
+    @Synchronized
+    fun listenNow(): Boolean {
+        if (job == null || capture != null) return false
+        capture = CommandCapture(ShortArray(0), SAMPLE_RATE, followUp = true)
+        noise.hold()
+        return true
+    }
+
     /** Feed the capture; the finished one once its command is over (or [force]d by stop). */
     @Synchronized
     private fun advanceCapture(chunk: ShortArray?, loud: Boolean, force: Boolean): CommandCapture? {
@@ -171,7 +182,7 @@ class WakeWordManager(
                             val now = System.currentTimeMillis()
                             val loud = noise.loud(chunk)
                             advanceCapture(chunk, loud, force = false)?.let { c ->
-                                withContext(Dispatchers.Main) { onClip(c.audio(), c.speech) }
+                                withContext(Dispatchers.Main) { onClip(c.audio(), c.speech, c.followUp) }
                             }
                             val score = try {
                                 p.predictWakeWord(FloatArray(chunk.size) { chunk[it] / 32768f })
@@ -232,7 +243,7 @@ class WakeWordManager(
     fun stop() {
         // Stopped mid-command (the toggle, a recycle): hand over what was heard rather than
         // lose it with the loop.
-        advanceCapture(null, loud = false, force = true)?.let { onClip(it.audio(), it.speech) }
+        advanceCapture(null, loud = false, force = true)?.let { onClip(it.audio(), it.speech, it.followUp) }
         val j = job
         val p = processor
         val r = runner

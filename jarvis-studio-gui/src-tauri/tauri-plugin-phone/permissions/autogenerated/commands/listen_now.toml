@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-listen-now"
+description = "Enables the listen_now command without any pre-configured scope."
+commands.allow = ["listen_now"]
+
+[[permission]]
+identifier = "deny-listen-now"
+description = "Denies the listen_now command without any pre-configured scope."
+commands.deny = ["listen_now"]

@@ -162,7 +162,13 @@ const PHONE_REF_RE = new RegExp(
     "\\bmy (?:battery|storage|wi-?fi|bluetooth|ringtone|wallpaper|screen timeout|uptime|data usage)\\b|" +
     // What's showing changes minute to minute. Live 2026-10-18: "can you check my
     // notifications?" got "there are none" from the previous turn, with no tool call.
-    "\\b(?:my|any|new|unread) (?:notifications?|messages|texts|missed calls)\\b",
+    "\\b(?:my|any|new|unread) (?:notifications?|messages|texts|missed calls)\\b|" +
+    // The user's own account data lives in an app. Live 2026-11-28: "tell my order status
+    // from Flipkart" got an invented order with no tool call; the retry opened Flipkart.
+    "\\bmy (?:last |latest |recent )?(?:orders?|order status|deliver(?:y|ies)|packages?|parcels?|" +
+    "bookings?|cart|wallet|balance|bills?|subscriptions?|rides?|trips?)\\b|" +
+    "\\b(?:on|in|from) (?:my )?(?:flipkart|amazon|myntra|meesho|swiggy|zomato|blinkit|zepto|instamart|" +
+    "uber|ola|rapido|paytm|phonepe|gpay|google pay|whatsapp|gmail|spotify|instagram)\\b",
   "i",
 );
 

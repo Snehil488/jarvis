@@ -40,6 +40,17 @@ async function nativeSpeak(text: string, lang = "", voice = ""): Promise<boolean
 // "speaking" status (and anything gated on it, like the phone-control STOP banner)
 // disappear early on longer replies whose real duration ran past the guess.
 let stopCurrent: (() => void) | null = null;
+let stopped = false;
+
+/** The last speak() was cut short by stop() (STOP button, a new turn). */
+export function speechWasStopped(): boolean {
+  return stopped;
+}
+
+/** A reply that hands the turn back to the user: its last sentence is a question. */
+export function endsWithQuestion(text: string): boolean {
+  return /[?？]\s*["'”’)\]]*\s*$/.test(stripMarkdownForSpeech(text || ""));
+}
 /**
  * Ceiling for how long an utterance could possibly take.
  *
@@ -98,6 +109,7 @@ export const webSpeechTTS: TextToSpeech = {
     // The transcript can contain **bold** and other readable Markdown. Passing
     // it through unchanged makes Android literally say "asterisk asterisk".
     const clean = stripMarkdownForSpeech(text);
+    stopped = false;
     if (!clean) return;
     const lang = opts?.lang || "";
     const voice = opts?.voice || "";
@@ -105,7 +117,6 @@ export const webSpeechTTS: TextToSpeech = {
     // On-device: speak through native Android TextToSpeech (the WebView has no
     // speechSynthesis). Hold "speaking" for an estimated duration, interruptible.
     if (inTauri()) {
-      console.info(`[perf] speak requested t=${Date.now()} chars=${clean.length}`); // TEMP perf log
       const ok = await nativeSpeak(clean, lang, voice);
       if (ok) {
         await new Promise<void>((resolve) => {
@@ -169,6 +180,7 @@ export const webSpeechTTS: TextToSpeech = {
   },
 
   stop(): Promise<void> {
+    stopped = true;
     if (inTauri()) invoke("plugin:phone|stop_speaking").catch(() => {});
     if (stopCurrent) stopCurrent(); // cut the native "speaking" wait short
     try {

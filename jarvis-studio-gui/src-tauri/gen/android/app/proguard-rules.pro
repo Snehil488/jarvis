@@ -52,3 +52,13 @@
 # stop working (wrong/no method found, or args left at their zero-value default).
 -keep class com.jarvis.phone.** { *; }
 -keepclassmembers class com.jarvis.phone.** { *; }
+
+# Release builds drop debug/verbose logging everywhere, libraries included. openWakeWord
+# logs two lines per 80 ms frame ("Raw inference output", "Wake word prediction score"),
+# ~25 lines/s for as long as the wake word listens — string building plus logd traffic on
+# the hottest loop in the app (2026-11-28). Info/warn/error lines stay for diagnosis.
+-assumenosideeffects class android.util.Log {
+    public static int d(...);
+    public static int v(...);
+    public static boolean isLoggable(java.lang.String, int);
+}
