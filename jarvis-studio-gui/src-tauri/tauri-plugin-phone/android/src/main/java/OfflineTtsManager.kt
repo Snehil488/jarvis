@@ -137,7 +137,11 @@ internal object OfflineTtsManager {
 
         return try {
             val audio = tts.generate(text = text, sid = spec.sid, speed = 1.0f)
-            if (isCancelled() || audio.samples.isEmpty()) return true
+            if (isCancelled()) return true
+            if (audio.samples.isEmpty()) {
+                Log.w(TAG, "Offline TTS generated 0 samples for ${spec.id}, falling back")
+                return false
+            }
             playFloatPcm(audio.samples, audio.sampleRate, isCancelled)
             true
         } catch (e: Exception) {
