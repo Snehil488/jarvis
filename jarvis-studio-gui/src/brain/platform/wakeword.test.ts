@@ -285,6 +285,8 @@ describe("polling", () => {
   it("matches Devanagari Hey Jarvis transcripts in Hindi/Hinglish mode", () => {
     expect(heardWakePhrase("हे जार्विस, मेरा अलार्म सेट करो")).toBe(true);
     expect(commandAfterWake("हे जार्विस, मेरा अलार्म सेट करो")).toBe("मेरा अलार्म सेट करो");
+    expect(commandAfterWake("Hey Jarvish, what time is it")).toBe("what time is it");
+    expect(commandAfterWake("my Jarvis app")).toBeNull();
     expect(commandAfterWake("जार्विस ऐप")).toBeNull();
   });
 });
