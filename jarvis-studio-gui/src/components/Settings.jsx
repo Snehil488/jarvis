@@ -1030,8 +1030,6 @@ export default function Settings({
                 <option value="piper_northern">Jarvis — Piper Northern Male (Offline)</option>
                 <option value="piper_cori">Friday — Piper Cori High (Offline)</option>
                 <option value="piper_alba">Friday — Piper Alba (Offline)</option>
-                <option value="jarvis">Jarvis — Edge Neural (Online)</option>
-                <option value="friday">Friday — Edge Neural (Online)</option>
               </select>
               <p className="sp-desc">
                 Offline voices download once (~67–115 MB) on first use and then run 100% locally.

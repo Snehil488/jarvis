@@ -16,7 +16,6 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -555,7 +554,6 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     private var pendingSpeak: String? = null
     private var pendingSpeakLang: String = ""
     private var activeTtsLocaleKey: String = ""
-    private var mediaPlayer: MediaPlayer? = null
     private val speakGen = java.util.concurrent.atomic.AtomicLong(0L)
 
     // True while an utterance is actually sounding. The engine has no
@@ -711,19 +709,6 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun stopMediaPlayer() {
-        val mp = mediaPlayer ?: return
-        mediaPlayer = null
-        try {
-            if (mp.isPlaying) mp.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            mp.release()
-        } catch (_: Exception) {
-        }
-    }
-
     @Command
     fun speak(invoke: Invoke) {
         val args = invoke.parseArgs(SpeakArgs::class.java)
@@ -736,7 +721,6 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         }
         val gen = speakGen.incrementAndGet()
         OfflineTtsManager.stopPlayback()
-        stopMediaPlayer()
         try {
             tts?.stop()
         } catch (_: Exception) {
@@ -762,49 +746,6 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
 
-        val edgeVoice = EdgeTtsClient.voiceIdForPreset(voice)
-        if (edgeVoice != null && !hasDevanagari) {
-            speaking = true
-            Thread {
-                val file = EdgeTtsClient.synthesizeToFile(activity.cacheDir, text, edgeVoice)
-                if (speakGen.get() != gen) return@Thread
-                if (file == null) {
-                    activity.runOnUiThread {
-                        if (speakGen.get() == gen) speakWithAndroidTts(text, lang)
-                    }
-                    return@Thread
-                }
-                activity.runOnUiThread {
-                    if (speakGen.get() != gen) return@runOnUiThread
-                    try {
-                        stopMediaPlayer()
-                        val mp = MediaPlayer().apply {
-                            setDataSource(file.absolutePath)
-                            setOnCompletionListener {
-                                if (speakGen.get() == gen) speaking = false
-                                stopMediaPlayer()
-                            }
-                            setOnErrorListener { _, _, _ ->
-                                if (speakGen.get() == gen) {
-                                    stopMediaPlayer()
-                                    speakWithAndroidTts(text, lang)
-                                }
-                                true
-                            }
-                            prepare()
-                            start()
-                        }
-                        mediaPlayer = mp
-                    } catch (_: Exception) {
-                        stopMediaPlayer()
-                        speakWithAndroidTts(text, lang)
-                    }
-                }
-            }.start()
-            invoke.resolve(result(true, "speaking"))
-            return
-        }
-
         speakWithAndroidTts(text, lang)
         invoke.resolve(result(true, "speaking"))
     }
@@ -813,7 +754,6 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     fun stopSpeaking(invoke: Invoke) {
         speakGen.incrementAndGet()
         OfflineTtsManager.stopPlayback()
-        stopMediaPlayer()
         pendingSpeak = null
         speaking = false
         try {
