@@ -7,7 +7,6 @@ import android.media.AudioTrack
 import android.util.Log
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import okhttp3.OkHttpClient
@@ -32,23 +31,14 @@ internal object OfflineTtsManager {
     data class VoiceSpec(
         val id: String,
         val archiveUrl: String,
-        val isKokoro: Boolean,
         val modelFile: String,
         val sid: Int = 0,
     )
 
     private val PRESETS = mapOf(
-        "kokoro_lewis" to VoiceSpec(
-            id = "kokoro_lewis",
-            archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2",
-            isKokoro = true,
-            modelFile = "model.int8.onnx",
-            sid = 10, // bm_lewis
-        ),
         "piper_northern" to VoiceSpec(
             id = "piper_northern",
             archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-northern_english_male-medium.tar.bz2",
-            isKokoro = false,
             modelFile = "en_GB-northern_english_male-medium.onnx",
         ),
         "piper_cori" to VoiceSpec(
@@ -56,13 +46,11 @@ internal object OfflineTtsManager {
             // medium, not high: high is ~2x slower to synthesize on a phone CPU. Same ID, so
             // the saved setting stays; modelDirFor() misses the new file and re-downloads.
             archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-medium.tar.bz2",
-            isKokoro = false,
             modelFile = "en_GB-cori-medium.onnx",
         ),
         "piper_alba" to VoiceSpec(
             id = "piper_alba",
             archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alba-medium.tar.bz2",
-            isKokoro = false,
             modelFile = "en_GB-alba-medium.onnx",
         ),
     )
@@ -91,10 +79,9 @@ internal object OfflineTtsManager {
 
     private val END = ShortArray(0)
 
-    // A voice that makes audio slower than it plays (Kokoro on an S20 FE: 2-5x real time,
-    // live 2026-11-28) leaves long silences. Such voices go straight to Android TTS for
-    // the rest of this process.
-    private const val MAX_REALTIME_FACTOR = 1.5f
+    // A voice that makes audio slower than it plays (e.g. on low-end CPUs: > 2.5x real time)
+    // leaves long silences. Such voices go straight to Android TTS for the rest of this process.
+    private const val MAX_REALTIME_FACTOR = 2.5f
     private val slowVoices = java.util.Collections.newSetFromMap(
         java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
     )
@@ -138,9 +125,10 @@ internal object OfflineTtsManager {
             try {
                 // Warm-up pass, then a timed one: the first call after load is inflated.
                 synchronized(genLock) { tts.generate(text = "Hi.", sid = spec.sid, speed = 1.0f) }
-                val g0 = System.currentTimeMillis()
-                val a = synchronized(genLock) {
-                    tts.generate(text = "Good morning, how can I help?", sid = spec.sid, speed = 1.0f)
+                val (g0, a) = synchronized(genLock) {
+                    val start = System.currentTimeMillis()
+                    val res = tts.generate(text = "Good morning, how can I help?", sid = spec.sid, speed = 1.0f)
+                    Pair(start, res)
                 }
                 if (tooSlow(System.currentTimeMillis() - g0, a.samples.size, a.sampleRate)) {
                     slowVoices.add(spec.id)
@@ -222,9 +210,12 @@ internal object OfflineTtsManager {
             try {
                 for ((i, s) in sentences.withIndex()) {
                     if (cancelled()) break
-                    val g0 = System.currentTimeMillis()
+                    var g0 = 0L
                     val audio = try {
-                        synchronized(genLock) { tts.generate(text = s, sid = spec.sid, speed = 1.0f) }
+                        synchronized(genLock) {
+                            g0 = System.currentTimeMillis()
+                            tts.generate(text = s, sid = spec.sid, speed = 1.0f)
+                        }
                     } catch (e: Exception) {
                         Log.w(TAG, "Offline TTS synthesis failed for ${spec.id}: ${e.message}")
                         break
@@ -344,28 +335,15 @@ internal object OfflineTtsManager {
             val espeakDir = File(dir, "espeak-ng-data").absolutePath
             val tokens = File(dir, "tokens.txt").absolutePath
             val modelPath = File(dir, spec.modelFile).absolutePath
-            val modelCfg = if (spec.isKokoro) {
-                OfflineTtsModelConfig(
-                    kokoro = OfflineTtsKokoroModelConfig(
-                        model = modelPath,
-                        voices = File(dir, "voices.bin").absolutePath,
-                        tokens = tokens,
-                        dataDir = espeakDir,
-                    ),
-                    numThreads = 4,
-                    provider = "cpu",
-                )
-            } else {
-                OfflineTtsModelConfig(
-                    vits = OfflineTtsVitsModelConfig(
-                        model = modelPath,
-                        tokens = tokens,
-                        dataDir = espeakDir,
-                    ),
-                    numThreads = 4,
-                    provider = "cpu",
-                )
-            }
+            val modelCfg = OfflineTtsModelConfig(
+                vits = OfflineTtsVitsModelConfig(
+                    model = modelPath,
+                    tokens = tokens,
+                    dataDir = espeakDir,
+                ),
+                numThreads = 4,
+                provider = "cpu",
+            )
             OfflineTts(assetManager = null, config = OfflineTtsConfig(model = modelCfg))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to init OfflineTts for ${spec.id}: ${e.message}", e)
@@ -376,6 +354,16 @@ internal object OfflineTtsManager {
     /** Deletes a downloaded voice whose model file no longer matches its preset (Cori
      *  high → medium, 2026-11-28), so a swapped model doesn't keep ~100 MB on disk. */
     private fun removeStaleModels(context: Context) {
+        // Clean up models not in PRESETS (e.g. removed kokoro_lewis)
+        val ttsDir = File(context.filesDir, "offline_tts")
+        if (ttsDir.isDirectory) {
+            val validDirs = PRESETS.keys.toSet()
+            ttsDir.listFiles()?.forEach { file ->
+                if (file.isDirectory && file.name !in validDirs && !file.name.endsWith(".tmp")) {
+                    if (file.deleteRecursively()) Log.i(TAG, "Removed obsolete voice directory ${file.name}")
+                }
+            }
+        }
         for (spec in PRESETS.values) {
             val base = File(context.filesDir, "offline_tts/${spec.id}")
             if (base.isDirectory && !File(base, spec.modelFile).exists()) {

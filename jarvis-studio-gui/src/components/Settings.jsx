@@ -1029,7 +1029,6 @@ export default function Settings({
                 onChange={(e) => setVoicePreset(e.target.value)}
               >
                 <option value="device">Device Default</option>
-                <option value="kokoro_lewis">Jarvis — Lewis</option>
                 <option value="piper_northern">Jarvis — Northern</option>
                 <option value="piper_cori">Friday — Cori</option>
                 <option value="piper_alba">Friday — Alba</option>
