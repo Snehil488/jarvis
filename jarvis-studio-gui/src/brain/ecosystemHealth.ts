@@ -102,6 +102,8 @@ export function ecosystemHealth(
     "groq_key",
     "openrouter_key",
     "nvidia_key",
+    "cloudflare_key",
+    "zai_key",
     "mistral_key",
   ].some((name) => sys[`has_${name}`] === true);
   rows.push({

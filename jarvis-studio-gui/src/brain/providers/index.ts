@@ -44,6 +44,8 @@ export interface ProviderWire {
   maxTokensField?: "max_completion_tokens" | "max_tokens";
   /** openai format only: send reasoning_effort with this value. */
   reasoningEffort?: string;
+  /** openai format: extra body fields the provider needs (e.g. thinking switched off). */
+  extraBody?: Record<string, unknown>;
 }
 
 /** Per-call knobs. `maxOutputTokens`/`disableThinking` let a mechanical caller (the

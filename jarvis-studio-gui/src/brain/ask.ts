@@ -29,7 +29,7 @@ import {
 } from "./errorClass";
 import { recordRemap } from "./modelRemap";
 import { markModelDead } from "./providers/catalog";
-import { EXTRA_PROVIDERS, isCompatProvider } from "./providers/openaiCompat";
+import { EXTRA_PROVIDERS, atCapacity, isCompatProvider } from "./providers/openaiCompat";
 import { markNoTools } from "./modelRanker";
 
 /** Raised when the whole ladder is spent. Its message is the honest wait time. */
@@ -64,6 +64,7 @@ function benchRoute(route: quota.Route, err: unknown): boolean {
   const held = quota.bench(route, {
     retryAfterMs: err instanceof ProviderError ? err.retryAfterMs : null,
     quotaSignal: isRateLimitSignal(err),
+    overloaded: err instanceof ProviderError && err.status === 503,
     window: limitWindow(err),
     // A rejected key or a missing model won't come back within a cooldown, and
     // re-trying it every 90s just wastes the user's turns. Saving keys in
@@ -109,6 +110,9 @@ export type RouteEvent = "request" | "fallback" | "hedge";
 export interface AskOpts {
   maxOutputTokens?: number;
   disableThinking?: boolean;
+  /** The fast model got this turn wrong (an invalid tool call, or an unbacked "done"):
+   *  route it as a hard turn, so the speed lane steps aside for a stronger model. */
+  escalate?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
   onRouteEvent?: (event: RouteEvent) => void;
@@ -158,7 +162,11 @@ export async function chatOverLadder(
   // actual user request rather than classifying raw tool output as a new task.
   const userText = [...convo].reverse().find((m) => m.role === "user")?.content ?? "";
   // The class also picks the smart-routing tier for a pinned model's fallbacks.
-  const requestedClass = opts?.disableThinking ? "dumb" : taskModelClass(userText);
+  const requestedClass = opts?.escalate
+    ? "very-smart"
+    : opts?.disableThinking
+      ? "dumb"
+      : taskModelClass(userText);
   // Both user attachments and tool screenshots must reach a client that sends pixels.
   // Keep the restriction for every round, fallback and hedge carrying those images.
   const hasPhoto = convo.some((m) => Boolean(m.images?.length));
@@ -200,7 +208,14 @@ export async function chatOverLadder(
       // A different model to hedge with if `first` is slow (see chatHedged).
       const backup = routes
         .slice(i + 1)
-        .find((r) => r.model !== first.model && !skipModels.has(r.model) && quota.usable(r));
+        .find(
+          (r) =>
+            r.model !== first.model &&
+            !skipModels.has(r.model) &&
+            quota.usable(r) &&
+            // A provider that allows one request at a time (Z.ai) would 429 its own hedge.
+            !atCapacity(r.provider),
+        );
       let route = first;
       try {
         const answered = await chatHedged(first, backup);
@@ -335,8 +350,9 @@ export async function chatOverLadder(
 }
 
 /** When a chat call hasn't answered by then, a second model is asked in parallel. Typical
- *  turns answer in 1.5–2.5s (measured 2026-09-26). */
-const HEDGE_AFTER_MS = 6_000;
+ *  turns answer in 1.5–2.5s (measured 2026-09-26); 6s left a stalled route holding the
+ *  turn for 5-8s on 2026-11-30. */
+const HEDGE_AFTER_MS = 2_500;
 
 /** An AbortController that also aborts when `parent` does. */
 function linkedAbort(parent?: AbortSignal): AbortController {

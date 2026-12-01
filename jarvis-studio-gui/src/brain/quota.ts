@@ -70,6 +70,10 @@ const TRANSIENT = 20_000;
 // Repeats within SLOW_WINDOW climb this short ladder instead. Capped at 10 minutes,
 // never the day ladder, and any success resets it (onSuccess).
 const TRANSIENT_LADDER = [TRANSIENT, 2 * MINUTE, 10 * MINUTE];
+// A 503 "high demand" is not a blip: gemini-3.5-flash kept answering it all evening
+// (2026-11-30), and a 20s bench sent every turn straight back into it. Same climb,
+// longer first rung. Timeouts and transport errors keep the short TRANSIENT bench.
+const OVERLOADED_LADDER = [60_000, 2 * MINUTE, 10 * MINUTE];
 const SLOW_WINDOW = 30 * MINUTE;
 
 // A PER-MINUTE ceiling (TPM/RPM) clears within its minute. Bench for exactly what
@@ -292,6 +296,8 @@ export interface BenchOpts {
   /** False for failures carrying no quota information (timeout, 5xx, transport).
    *  Those get the short fixed bench and never advance the ladder. */
   quotaSignal?: boolean;
+  /** The provider answered 503 (overloaded): a longer first bench than a timeout gets. */
+  overloaded?: boolean;
   /** Force a specific bench, for failures the ladder's reasoning doesn't fit
    *  (a rejected key, a model that no longer exists). */
   durationMs?: number;
@@ -325,7 +331,8 @@ export function bench(route: Route, opts: BenchOpts = {}): number {
     const recent = (slow.get(key) ?? []).filter((t) => t > now - SLOW_WINDOW);
     recent.push(now);
     slow.set(key, recent);
-    duration = TRANSIENT_LADDER[Math.min(recent.length - 1, TRANSIENT_LADDER.length - 1)]!;
+    const rungs = opts.overloaded ? OVERLOADED_LADDER : TRANSIENT_LADDER;
+    duration = rungs[Math.min(recent.length - 1, rungs.length - 1)]!;
   } else {
     const recent = (hits.get(key) ?? []).filter((t) => t > now - DAY);
     recent.push(now);

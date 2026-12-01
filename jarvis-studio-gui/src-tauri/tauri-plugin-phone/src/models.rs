@@ -680,6 +680,13 @@ pub struct SystemSettingsRequest {
     pub target: String,
 }
 
+/// One JS-side diagnostic line (a [route]/[perf]/[turn] console message) for logcat.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogLineRequest {
+    pub level: String,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeakRequest {
     pub text: String,

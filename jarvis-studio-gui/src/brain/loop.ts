@@ -98,7 +98,14 @@ const ACTIONY_RE = new RegExp(
     "resume|unpause|skip|rewind|fast\\s*forward|louder|quieter|" +
     // Messaging and calls. Live 2026-10-18: "can you reply to <contact>'s notification by
     // saying …" got "I've sent the reply" with no tool call — none of these were listed.
-    "send|message|text|reply|respond|answer|call|dial|ring|whatsapp|sms|email|forward|share|post)\\b",
+    "send|message|text|reply|respond|answer|call|dial|ring|whatsapp|sms|email|forward|share|post|" +
+    "connect|disconnect|pair|install|uninstall|download|upload|cancel|snooze|tap|press|" +
+    // Hinglish (Latin). Live 2026-11-30: a Groq turn said "done" with no tool call and the
+    // check stayed silent, because none of the request's words were English verbs.
+    "karo|kar\\s*do|kardo|kholo|khol\\s*do|band|chalu|chalao|bhejo|bhej\\s*do|lagao|laga\\s*do|" +
+    "badhao|badha\\s*do|ghatao|dikhao|dhundo|dhoondo|bajao|uthao)\\b|" +
+    // Devanagari has no \b: JS word characters are ASCII only.
+    "(?:करो|कर दो|खोलो|खोल दो|बंद|चालू|चलाओ|भेजो|भेज दो|लगाओ|बढ़ाओ|घटाओ|दिखाओ|ढूंढो|बजाओ)",
   "i",
 );
 
@@ -118,10 +125,14 @@ const COMPLETION_CLAIM_RE = new RegExp(
     "sent|sending|messaged|messaging|texted|texting|replied|replying|calling|called|" +
     "dial(?:l)?ing|dial(?:l)?ed|forwarded|forwarding|shared|sharing|posted|posting|" +
     "routing|routed|navigating|navigated|heading)\\b|" +
+    // Hinglish: "ho gaya", "kar diya", "khol diya", "bhej diya" … (Latin, then Devanagari).
+    "\\b(?:ho\\s+ga(?:ya|yi|i)|(?:kar|khol|bhej|laga|band|chalu|shuru|badha|ghata|baja)\\s+di(?:ya|a|yi)?)\\b|" +
+    "(?:हो गया|हो गई|कर दिया|कर दी|खोल दिया|भेज दिया|बंद कर दिया|चालू कर दिया|लगा दिया|चला दिया)|" +
     // A reply that opens with an acknowledgement and asks nothing is a claim too.
     // Live 2026-10-18: "increase the volume" → "OK." and "set a route to …" → "Got it —
     // routing you to …", both with no tool call. "OK — for what time?" is a question.
-    "^\\s*(?:ok(?:ay)?|sure(?: thing)?|got it|will do|alright|certainly|of course|understood)" +
+    "^\\s*(?:ok(?:ay)?|sure(?: thing)?|got it|will do|alright|certainly|of course|understood|" +
+    "theek hai|thik hai|bilkul|zaroor|ji sir|ji haan)" +
     "\\b(?![^?]*\\?))",
   "i",
 );
@@ -190,6 +201,44 @@ const TV_REF_RE = /\b(?:my|the) (?:tv|television)\b/i;
 export function answeredTvWithoutLooking(userText: string, ranTools: boolean): boolean {
   return !ranTools && TV_REF_RE.test(userText);
 }
+
+/** A question whose answer changes with time: news, prices, scores, who currently holds an
+ *  office, the newest version of something. Live 2026-11-30: a Groq model answered from
+ *  its training data ("my knowledge ends in 2024") instead of calling web_search. */
+const FRESH_RE = new RegExp(
+  "\\b(?:latest|newest|breaking|trending|up[- ]to[- ]date|today'?s|tonight'?s|right now|as of (?:now|today))\\b|" +
+    "\\b(?:stock price|share price|price of|exchange rate|market cap|net worth|box office|live score|scores?|standings|points table)\\b|" +
+    "\\b(?:match|election|exam|board|ipo) (?:results?|schedule|date)\\b|" +
+    "\\bwho (?:is|are) the (?:current |present |new )?(?:president|prime minister|pm|ceo|chairman|captain|coach|governor|chief minister|cm|richest)\\b|" +
+    "\\bwhat(?:'s| is| was) (?:happening|going on|new)\\b|\\bwhat happened\\b|" +
+    "\\b(?:release|launch) date\\b|\\bwhen (?:does|is|did|will)\\b[^?]{0,40}\\b(?:release|launch|come out|start)\\b|" +
+    "\\b(?:202[4-9]|203\\d)\\b|" +
+    // Hinglish: "aaj ki khabar", "taaza news", "abhi ka score".
+    "\\b(?:aaj (?:ki|ka|ke)|abhi (?:ki|ka|ke)|taaza|taza|khabar|khabrein|samachar)\\b",
+  "i",
+);
+
+/** The user asks about the model's own knowledge limit — that is answered, not searched. */
+const SELF_KNOWLEDGE_RE = /\b(?:knowledge|training) cut-?off\b|\byour (?:knowledge|training data)\b/i;
+
+/**
+ * "Answered a time-sensitive question from memory": web_search was on offer, no tool ran,
+ * and the question is the kind whose answer goes stale. One recheck sends the model to
+ * the search instead of its training data.
+ */
+export function answeredFreshWithoutSearching(
+  userText: string,
+  ranTools: boolean,
+  searchOffered: boolean,
+): boolean {
+  return searchOffered && !ranTools && FRESH_RE.test(userText) && !SELF_KNOWLEDGE_RE.test(userText);
+}
+
+const FRESH_CHECK_NOTE =
+  "(Automatic check, not from the user.) The question depends on current information, but " +
+  "you called no tool in this turn, so your answer came from training data that is out of " +
+  "date. Call web_search now and answer from its result. Do not state dates, prices, " +
+  "scores, office-holders or versions you have not just looked up.";
 
 const TV_CHECK_NOTE =
   "(Automatic check, not from the user.) The user asked about their TV, but you called no " +
@@ -457,6 +506,7 @@ async function runTurnSteps(
   let observedForContinuation = !deps.resumeRun;
   // tv_control is only on offer with a TV set up; without one there's nothing to look at.
   const tvOffered = [...tools, ...(fullTools ?? [])].some((t) => t.name === "tv_control");
+  const searchOffered = [...tools, ...(fullTools ?? [])].some((t) => t.name === "web_search");
   // Loaded groups widen the palette for the rest of the turn. A round spent only on
   // load_tools doesn't count against the cap, once.
   const loaded = new Set<string>();
@@ -466,10 +516,14 @@ async function runTurnSteps(
     : MAX_TOOL_ROUNDS;
   const progressSignatures: string[] = [];
   let attempted = 0;
+  // Latches for the rest of the turn once a fast model has got it wrong, so the retry
+  // goes to a stronger one instead of the model that just failed.
+  let escalate = false;
   const ask = async () => {
     const started = Date.now();
     try {
       return await chatOverLadder(convo, tools, deps.config, onFallback, {
+        escalate,
         onRouteEvent: (event) => count(run.metrics, event === "request" ? "model_requests" : event === "fallback" ? "fallbacks" : "hedges"),
       });
     } finally { count(run.metrics, "choosing_ms", Date.now() - started); }
@@ -500,9 +554,12 @@ async function runTurnSteps(
             ? PHONE_CHECK_NOTE
             : tvOffered && answeredTvWithoutLooking(userText, ranTools)
               ? TV_CHECK_NOTE
-              : null;
+              : answeredFreshWithoutSearching(userText, ranTools, searchOffered)
+                ? FRESH_CHECK_NOTE
+                : null;
       if (note) {
         claimChecked = true;
+        escalate = true;
         console.warn("[turn] reply made no tool call where one was due — rechecking");
         convo.push({ role: "assistant", content: reply.text });
         convo.push({ role: "user", content: note });
@@ -579,6 +636,7 @@ async function runTurnSteps(
         lastRefusal = result;
       } else if (invalid) {
         count(run.metrics, "invalid_calls");
+        escalate = true;
         result = invalid;
         lastRefusal = result;
       } else if (call.name === LOAD_TOOLS && fullTools) {

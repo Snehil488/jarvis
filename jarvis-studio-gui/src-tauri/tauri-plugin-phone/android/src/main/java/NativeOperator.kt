@@ -111,6 +111,8 @@ object NativeOperator {
         val maxTokensField: String = "max_completion_tokens",
         /** openai format: a reasoning_effort value, only where the provider takes it. */
         val reasoningEffort: String = "",
+        /** openai format: extra body fields merged in (a JSON object), e.g. thinking off. */
+        val extraBody: JSONObject? = null,
     )
 
     fun parseRoutes(json: String): List<RouteSpec> = runCatching {
@@ -131,6 +133,7 @@ object NativeOperator {
                 o.optString("maxTokensField").takeIf { it in setOf("max_tokens", "max_completion_tokens") }
                     ?: "max_completion_tokens",
                 o.optString("reasoningEffort"),
+                o.optJSONObject("extraBody"),
             )
         }
     }.getOrDefault(emptyList())
@@ -502,8 +505,9 @@ object NativeOperator {
             /** Rough output allowance added to the prompt estimate (maxOutputTokens). */
             private const val OUTPUT_TOKENS = 800
             /** Hedge a call that hasn't answered by then: typical text steps take 1.3–2.5s,
-             *  steps carrying a screenshot 3.5–8s (measured 2026-09-25). */
-            private const val HEDGE_TEXT_MS = 5_000L
+             *  steps carrying a screenshot 3.5–8s (measured 2026-09-25). 5s left a stalled route
+             *  costing 8s a step on 2026-11-30, so text steps hedge at 2.5s. */
+            private const val HEDGE_TEXT_MS = 2_500L
             private const val HEDGE_IMAGE_MS = 10_000L
             private const val NO_IMAGE_NOTE = "\n\n(NOTE: the screenshot could NOT be sent on this route — work " +
                 "from the element list only, ignore any mention of an attached screenshot, and don't use tap_point.)"
@@ -780,6 +784,7 @@ object NativeOperator {
                 .put(r.maxTokensField, 800)
             // Only where the brain says the provider takes it — a plain llama 400s on it.
             if (r.reasoningEffort.isNotEmpty()) body.put("reasoning_effort", r.reasoningEffort)
+            r.extraBody?.let { extra -> extra.keys().forEach { k -> body.put(k, extra.get(k)) } }
             return body
         }
     }

@@ -31,10 +31,12 @@ export interface StoredKeys {
   openrouterKey?: string;
   mistralKey?: string;
   nvidiaKey?: string;
+  cloudflareKey?: string;
+  zaiKey?: string;
   tavilyKey?: string;
   model?: string;
   pinnedLocation?: string;
-  /** auto | vertex | gemini | groq | openrouter | nvidia | mistral */
+  /** auto | vertex | gemini | groq | openrouter | nvidia | cloudflare | zai | mistral */
   providerMode?: string;
   vertexSaJson?: string;
 }
@@ -61,6 +63,8 @@ export const SCOPE_PROVIDERS = [
   "groq",
   "openrouter",
   "nvidia",
+  "cloudflare",
+  "zai",
   "mistral",
 ] as const;
 
@@ -101,6 +105,8 @@ export function resolveBrainConfig(stored: StoredKeys): BrainConfig {
     ["openrouter", stored.openrouterKey],
     ["mistral", stored.mistralKey],
     ["nvidia", stored.nvidiaKey],
+    ["cloudflare", stored.cloudflareKey],
+    ["zai", stored.zaiKey],
     ["tavily", stored.tavilyKey],
   ] as const) {
     const split = splitKeys(raw);
@@ -158,6 +164,8 @@ export function resolveBrainConfig(stored: StoredKeys): BrainConfig {
     groq: Boolean(keys.groq),
     openrouter: Boolean(keys.openrouter),
     nvidia: Boolean(keys.nvidia),
+    cloudflare: Boolean(keys.cloudflare),
+    zai: Boolean(keys.zai),
     mistral: Boolean(keys.mistral),
   };
   const scope = mode && mode !== "auto" && hasKeyFor[mode] ? mode : "auto";

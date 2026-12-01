@@ -154,6 +154,12 @@ internal class CloseAppArgs {
 }
 
 @InvokeArg
+internal class LogLineArgs {
+    var level: String = "info"
+    var message: String = ""
+}
+
+@InvokeArg
 internal class SpeakArgs {
     var text: String = ""
     var lang: String = ""
@@ -950,6 +956,20 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     fun listenNow(invoke: Invoke) {
         val ok = WakeWordService.listenNow(activity.applicationContext)
         invoke.resolve(result(ok, if (ok) "listening" else "wake engine not ready"))
+    }
+
+    /** A JS diagnostic line into logcat (tag JarvisJS): WebView console output never reaches
+     *  it, so route/timing lines are mirrored here. Capped so a runaway caller stays cheap. */
+    @Command
+    fun logLine(invoke: Invoke) {
+        val args = invoke.parseArgs(LogLineArgs::class.java)
+        val msg = args.message.take(600)
+        when (args.level) {
+            "warn" -> android.util.Log.w("JarvisJS", msg)
+            "error" -> android.util.Log.e("JarvisJS", msg)
+            else -> android.util.Log.i("JarvisJS", msg)
+        }
+        invoke.resolve(result(true, "logged"))
     }
 
     // ── Cross-app floating STOP overlay ──────────────────────────────────────────

@@ -300,7 +300,7 @@ describe("polling", () => {
     (l as unknown as { lastSeq: number }).lastSeq = 4;
     answer({ seq: 5, listening: true, preRoll: "UklGRg==" });
     await first;
-    expect(onWake).toHaveBeenCalledWith({ wav: "UklGRg==", speech: true });
+    expect(onWake).toHaveBeenCalledWith({ wav: "UklGRg==", speech: true, followUp: false });
   });
 
   it("gives up on a poll the bridge never answered", async () => {

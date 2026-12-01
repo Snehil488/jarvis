@@ -18,6 +18,8 @@ package com.jarvis.phone
 class RoutePacer(private val routeCount: Int, private val now: () -> Long) {
     companion object {
         const val TRANSIENT_MS = 20_000L
+        /** A 503 "high demand" is not a blip; 20s sent the next step straight back into it. */
+        const val OVERLOADED_MS = 60_000L
         const val MINUTE_DEFAULT_MS = 20_000L
         const val MINUTE_MIN_MS = 2_000L
         const val MINUTE_MAX_MS = 65_000L
@@ -98,7 +100,8 @@ class RoutePacer(private val routeCount: Int, private val now: () -> Long) {
                 "day" -> GONE
                 else -> retryAfterMs?.coerceAtMost(MINUTE_MAX_MS) ?: UNKNOWN_QUOTA_MS
             }
-            else -> TRANSIENT_MS // busy / timeout / network: a short breather
+            503 -> OVERLOADED_MS
+            else -> TRANSIENT_MS // timeout / network / other 5xx: a short breather
         }
         val until = if (forMs >= GONE) GONE else now() + forMs
         benchedUntil[route] = until

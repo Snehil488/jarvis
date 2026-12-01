@@ -74,7 +74,9 @@ a call on it, benches failed routes on an escalating ladder (2m → 10m → 1h �
 persists that state — a 24-hour bench the app forgets on relaunch is not a bench. A
 failure with no quota signal (timeout, 5xx) never touches that ladder: it gets its own
 short one, 20s → 2m → 10m for repeats within 30 minutes, reset by any success, so a slow
-route can't be quarantined for a day but also can't cost every turn its full timeout. It
+route can't be quarantined for a day but also can't cost every turn its full timeout. A
+503 "high demand" starts that ladder at 60s instead (`OVERLOADED_LADDER`; `RoutePacer.OVERLOADED_MS`
+on the native side), since a 20s bench sent the next turn straight back into it. It
 mirrors the desktop's `llm/quota.py`; keep the two in sync when either changes (the
 transient ladder, like the per-minute windows, exists only on the phone so far).
 
@@ -106,9 +108,14 @@ answer — no Gemini key, every route failed, or an empty reply. Tavily is never
 
 `routesFor()` maps the request class to a tier (dumb→fast, smart→mid, very-smart→flagship)
 and puts the ranked ladder first: that tier best-first, then stronger tiers, then weaker.
-Two filters apply: pooled free providers (OpenRouter/NVIDIA/Mistral) never enter the
+Two filters apply: pooled free providers (OpenRouter/NVIDIA/Cloudflare/Z.ai/Mistral) never enter the
 ranked part — they stay tail fallbacks — and nothing scoring below 3 is routed to.
-Under Auto the head is the first ranked model with an un-benched route. The old hardcoded
+On Auto + Auto, ordinary (not very-smart) turns then move `SPEED_LANE` providers (Groq) to
+the front with a stable partition — speed over smartness — keeping every other route behind
+them as the fallback. A turn where the fast model got it wrong (an invalid tool call, or a
+"done" with no tool call) sets `AskOpts.escalate`, which classes the rest of that turn
+very-smart so the lane steps aside for a stronger model. An explicit model or provider
+choice is never reordered. Under Auto the head is the first ranked model with an un-benched route. The old hardcoded
 Gemini/Groq picks stay as the tail, so nothing regresses before the first ranking or when
 a provider's listing never came back. A provider with no key is filtered out at routing
 time; removing a key re-runs discovery, which clears its models (`[]`), while a failed
@@ -211,6 +218,28 @@ best two; a pooled route's 404 (`ask.benchRoute`, chat and native alike) marks t
 model dead for 7 days and the next candidate takes its place. Groq limits are
 per *organization*, so more Groq keys from one account add nothing; more Gemini keys
 only help from different Cloud projects.
+
+**Cloudflare Workers AI and Z.ai** are two more presets of the same class, with a few
+per-preset knobs (`CompatPreset`): `endpoint` (Cloudflare's URL carries the account id, so
+its key is stored as `accountId:apiToken`), `extraBody` (thinking switched off — Z.ai
+`thinking: {type:"disabled"}`, Cloudflare GLM `chat_template_kwargs.enable_thinking:false`;
+also handed to the native operator as `extraBody`), `staticModels` (neither has a usable
+`/models` listing, so the preset names the free models), `maxConcurrent` (Z.ai: 1 — a hedge
+never targets a provider at its cap, `atCapacity`) and `busyBody` (a 429 whose body says
+"busy", Z.ai code 1305 / Cloudflare "capacity temporarily exceeded", is reported as a 503
+so it gets the short overloaded bench, not the day-long quota ladder). Z.ai's free tier is
+`glm-4.7-flash` / `glm-4.5-flash` only; the paid models answer "Insufficient balance".
+
+**Speed lane.** Measured on the S20 FE (2026-11-30, tool call with a ~3k-char prompt): Groq
+0.3–0.7s, NVIDIA `nemotron-3.5-lightning-30b-a3b` 0.7–1.0s, Cloudflare `glm-4.7-flash`
+~0.8s, Z.ai 0.8–2.3s with 429s and a 24s stall. `routes.ts` `SPEED_LANE` therefore orders
+Groq, NVIDIA, Cloudflare ahead of everything else on ordinary Auto turns (first two models
+of each); Z.ai stays in the tail. Mistral's key answered 402 "needs a subscription".
+
+**Freshness.** web_search is a core tool whenever a Gemini or Tavily key exists, but a fast
+model may answer from training data ("my knowledge ends in 2024"). `loop.ts`
+`answeredFreshWithoutSearching` rechecks once — and escalates to a stronger model — when a
+news/price/score/office-holder/"latest" question gets a reply with no tool call.
 
 **An empty 200 is a failure, not an answer.** OpenRouter reports upstream failures as
 HTTP 200 with an in-body `error` and no content. Both ladders (`OpenAICompatProvider.chat`
@@ -614,7 +643,7 @@ back into JS**, and don't add a mid-task step that needs the WebView awake.
   call; `set_text` on a Search button opens the field and types. Screenshots only when the
   list can't carry the step (sparse, failure, stuck, `look`, coordinate tap, or controls
   with no label even inside them); a button's child label is shown on it (`"Stop" (inside)`)
-  and step lines name what was tapped. The ladder hedges a call that hasn't answered in 5s
+  and step lines name what was tapped. The ladder hedges a call that hasn't answered in 2.5s
   (10s with an image) with the next ready route and takes the first answer; the winner of
   a hedge is asked first from then on (per process), so a route that is slow tonight stops
   costing a hedge on every call.
@@ -842,6 +871,10 @@ URL is model-authored and injected page text can steer it — `set_volume`, `rea
 `poll_speaking`), wake word (`start_wake_word`, `stop_wake_word`, `poll_wake_word`,
 `listen_now` — records a follow-up answer with no wake word, delivered as the next `seq`
 with `followUp: true`),
+`log_line` — mirrors tagged JS console lines (`[route]`, `[perf]`, `[turn]`, …) into logcat
+under tag `JarvisJS`, because the WebView console never reaches it; `platform/logBridge.ts`,
+fire-and-forget and rate-limited, installed on mobile in `main.jsx`; read it with
+`adb logcat -s JarvisJS JarvisOperator`),
 STOP overlay (`show_stop_overlay`, `hide_stop_overlay`, `poll_stop_overlay`,
 `request_overlay_permission`), secrets (`config_secret_get/set/delete`), device identity
 (`identity_info`, `identity_sign_auth/envelope/pairing`,

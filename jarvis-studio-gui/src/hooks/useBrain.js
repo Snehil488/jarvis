@@ -264,7 +264,7 @@ function savePcConfig(cfg) {
 // smart routing's ranking, which holds exactly what each keyed provider's own model
 // listing returned (non-chat models already dropped) and forgets a provider when its
 // key goes. Pooled models that 404'd with this key are left out.
-const PICKER_ORDER = ["gemini", "vertex", "groq", "openrouter", "nvidia", "mistral"];
+const PICKER_ORDER = ["gemini", "vertex", "groq", "openrouter", "nvidia", "cloudflare", "zai", "mistral"];
 function reachableModels(ranked = []) {
   return PICKER_ORDER.map((provider) => ({
     provider,
@@ -502,6 +502,9 @@ export function useBrain() {
   // announceTaskStart below), de-duped per task id so a mid-task event replay
   // never speaks it twice.
   const announcedTasksRef = useRef(new Set());
+  // announceTaskStart is declared further down (near `speak`); the handler below only
+  // ever calls it, so it goes through this ref rather than a lexical forward reference.
+  const announceTaskStartRef = useRef(null);
 
   // ── Consequential-action approval (R2/R3) ───────────────────────────────────
   // The operator classifies each action's risk and refuses to run an R2 (external
@@ -557,16 +560,13 @@ export function useBrain() {
       const id = ev.data?.id;
       if (id && !announcedTasksRef.current.has(id)) {
         announcedTasksRef.current.add(id);
-        void announceTaskStart();
+        void announceTaskStartRef.current?.();
       }
     }
     if (ev.event === "agent_task_end" && ev.data?.id) {
       announcedTasksRef.current.delete(ev.data.id);
     }
     setAgentTasks((prev) => reduceTaskCenterAgentEvent(prev, ev));
-    // announceTaskStart is declared further down (near `speak`) but only invoked
-    // here, never read at render time, so it's safe despite the lexical order —
-    // deliberately left out of deps to avoid a TDZ reference during this render.
   }, []);
 
   const phoneTaskActive = agentTasks.some(
@@ -1506,6 +1506,8 @@ export function useBrain() {
       has_openrouter_key: Boolean(stored.openrouterKey),
       has_mistral_key: Boolean(stored.mistralKey),
       has_nvidia_key: Boolean(stored.nvidiaKey),
+      has_cloudflare_key: Boolean(stored.cloudflareKey),
+      has_zai_key: Boolean(stored.zaiKey),
       has_tavily_key: Boolean(stored.tavilyKey),
       storage_dir: "device",
       model_override: stored.model || "",
@@ -1570,6 +1572,7 @@ export function useBrain() {
   // Hard ceiling on one push-to-talk recording (see startListen).
   const listenTimerRef = useRef(undefined);
   const finishListenRef = useRef(null);
+  const startListenRef = useRef(null);
   // The agent row (brain/agents.ts): the picked agent gets what the user types or says
   // while agent mode is on. Not saved — a restart is back on Auto. Composed turns (a
   // routine run, a photo, a shared link: the ones with a `display`) stay with Auto.
@@ -1592,6 +1595,7 @@ export function useBrain() {
       const onPc = targetPc || pcCommandModeRef.current;
       const chat = await beginChat(t, display || (onPc ? `💻 On your PC: ${t}` : undefined), photo);
       let spoken;
+      const turnT0 = Date.now();
       try {
         if (onPc) {
           const result = await brainRef.current.executeAction({ type: "pc_task", goal: t, kind: "auto", picked: true }, chat.request);
@@ -1600,6 +1604,7 @@ export function useBrain() {
           photo ? [photo.slice(photo.indexOf(",") + 1)] : undefined,
           storedRef.current.agentMode === true && !display ? activeAgentRef.current : "auto", chat.request);
         await chat.finish(spoken);
+        console.info(`[perf] turn answered in ${Date.now() - turnT0}ms`);
       } catch (err) {
         spoken = publicChatError(err);
         await chat.finish(spoken);
@@ -1617,7 +1622,11 @@ export function useBrain() {
           askedBack = voice && endsWithQuestion(spoken) && !speechWasStopped() && !phoneTaskStopRef.current;
         }
       } finally { busyRef.current = false; setStatus("idle"); }
-      if (askedBack) void listenForFollowUp();
+      // The wake engine's mic answers when it's running; with "Hey Jarvis" off (or down)
+      // the tap-to-talk mic takes the answer instead, so a spoken question always listens.
+      if (askedBack) void listenForFollowUp().then((ok) => {
+        if (!ok) void startListenRef.current?.({ followUp: true });
+      });
     }, [beginChat],
   );
 
@@ -1909,6 +1918,8 @@ export function useBrain() {
         ["openrouterKey", "openrouter_api_key"],
         ["mistralKey", "mistral_api_key"],
         ["nvidiaKey", "nvidia_api_key"],
+        ["cloudflareKey", "cloudflare_api_key"],
+        ["zaiKey", "zai_api_key"],
         ["tavilyKey", "tavily_api_key"],
       ]
         .filter(([, wireName]) => typeof cfg[wireName] === "string")
@@ -2306,7 +2317,7 @@ export function useBrain() {
   }, [taskCenterActive, status, stopAllTasks, stopSpeech, pushWarning]);
 
   // ── Voice input (push-to-talk → mic → Groq Whisper → brain) ────────────────
-  const startListen = useCallback(async () => {
+  const startListen = useCallback(async (opts) => {
     if (busyRef.current || listeningRef.current || listenStartingRef.current) return false;
     if (!stored.groqKey && !stored.vertexSaJson) {
       pushWarning(
@@ -2319,7 +2330,9 @@ export function useBrain() {
     try {
       webSpeechTTS.stop(); // don't record JARVIS talking over you
       if (!micRef.current) micRef.current = new MicRecorder();
-      const silenceSec = normalizeAutoStopSec(storedRef.current.autoStopSilenceSec);
+      // A follow-up answer has no second tap coming, so it always auto-stops.
+      const silenceSec =
+        normalizeAutoStopSec(storedRef.current.autoStopSilenceSec) || (opts?.followUp ? 3 : 0);
       await micRef.current.start({
         silenceMs: silenceSec > 0 ? silenceSec * 1000 : 0,
         onAutoStop: () => {
@@ -2387,7 +2400,7 @@ export function useBrain() {
         language: normalizeSpeechLanguage(stored.language),
       });
       if (text) {
-        await sendMessage(text); // appends the user bubble + asks the brain
+        await sendMessage(text, undefined, undefined, false, true); // appends the user bubble + asks the brain; spoken, so a question gets listened to
       } else {
         setStatus("idle");
       }
@@ -2401,6 +2414,9 @@ export function useBrain() {
   useEffect(() => {
     finishListenRef.current = finishListen;
   }, [finishListen]);
+  useEffect(() => {
+    startListenRef.current = startListen;
+  }, [startListen]);
 
   // Tap-to-talk: first tap starts listening, second tap stops + sends.
   const triggerListen = useCallback(() => {
@@ -2508,6 +2524,9 @@ export function useBrain() {
       if (busyRef.current) setStatus("thinking");
     }
   }, []);
+  useEffect(() => {
+    announceTaskStartRef.current = announceTaskStart;
+  }, [announceTaskStart]);
 
   // ── Greeting ────────────────────────────────────────────────────────────────
   // JARVIS introduces himself once, as soon as a key is configured (desktop greets
@@ -2598,8 +2617,17 @@ export function useBrain() {
       openrouter: stored.openrouterKey,
       mistral: stored.mistralKey,
       nvidia: stored.nvidiaKey,
+      cloudflare: stored.cloudflareKey,
+      zai: stored.zaiKey,
     });
-  }, [secretsReady, stored.openrouterKey, stored.mistralKey, stored.nvidiaKey]);
+  }, [
+    secretsReady,
+    stored.openrouterKey,
+    stored.mistralKey,
+    stored.nvidiaKey,
+    stored.cloudflareKey,
+    stored.zaiKey,
+  ]);
   useEffect(() => {
     void refreshPooled();
   }, [refreshPooled]);

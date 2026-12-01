@@ -193,7 +193,7 @@ describe("chatOverLadder hedging a slow route", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("asks the next model after 6s and takes the first answer", async () => {
+  it("asks the next model after 2.5s and takes the first answer", async () => {
     // Live 2026-09-26: gemma-4-31b took 25.7s on a chat turn; the next route took ~1.6s.
     setCatalog({ nvidia: ["slow/model", "fast/model"] });
     const nv: BrainConfig = { tier: "groq", model: "openai/gpt-oss-120b", keys: { nvidia: ["n1"] } };
@@ -205,7 +205,7 @@ describe("chatOverLadder hedging a slow route", () => {
     );
     const onRouteEvent = vi.fn();
     const reply = chatOverLadder([{ role: "user", content: "open settings" }], [], nv, undefined, { onRouteEvent });
-    await vi.advanceTimersByTimeAsync(7_600);
+    await vi.advanceTimersByTimeAsync(4_200);
     await expect(reply).resolves.toEqual({ text: "fast", toolCalls: [] });
     expect(slowSignal?.aborted).toBe(true); // the loser is cancelled
     expect(onRouteEvent.mock.calls.flat()).toEqual(["request", "hedge", "request", "fallback"]);

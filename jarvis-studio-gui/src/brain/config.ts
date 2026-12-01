@@ -32,6 +32,9 @@ export interface BrainConfig {
     openrouter?: string[];
     mistral?: string[];
     nvidia?: string[];
+    /** "accountId:apiToken" — the Workers AI URL carries the account id. */
+    cloudflare?: string[];
+    zai?: string[];
     /** Web-search backup when Gemini grounding can't answer. Not a chat model. */
     tavily?: string[];
   };

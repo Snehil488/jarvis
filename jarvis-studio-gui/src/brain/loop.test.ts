@@ -37,6 +37,7 @@ vi.mock("./tools/dispatch", () => ({
 }));
 
 import {
+  answeredFreshWithoutSearching,
   answeredPhoneWithoutLooking,
   answeredTvWithoutLooking,
   claimedWithoutActing,
@@ -777,6 +778,32 @@ describe("runTurn — said it did it but didn't", () => {
     const out = await ask("open settings");
     expect(seen).toHaveLength(2);
     expect(out.reply).toMatch(/couldn't confirm/);
+  });
+
+  it("sends time-sensitive questions to web search instead of training data", () => {
+    for (const q of [
+      "who is the current prime minister of India",
+      "what's the latest iPhone",
+      "price of bitcoin today",
+      "india vs australia live score",
+      "aaj ki taaza khabar batao",
+      "best phones of 2026",
+    ])
+      expect(answeredFreshWithoutSearching(q, false, true)).toBe(true);
+    // A tool already ran, no search is on offer, or it isn't a perishable question.
+    expect(answeredFreshWithoutSearching("what's the latest iPhone", true, true)).toBe(false);
+    expect(answeredFreshWithoutSearching("what's the latest iPhone", false, false)).toBe(false);
+    expect(answeredFreshWithoutSearching("explain how photosynthesis works", false, true)).toBe(false);
+    expect(answeredFreshWithoutSearching("what is your knowledge cutoff", false, true)).toBe(false);
+  });
+
+  it("catches Hinglish and Devanagari requests and claims with no tool call", () => {
+    expect(claimedWithoutActing("bluetooth on karo", "Done.", false)).toBe(true);
+    expect(claimedWithoutActing("WhatsApp kholo", "Ho gaya sir.", false)).toBe(true);
+    expect(claimedWithoutActing("speaker connect karo", "Theek hai, kar diya.", false)).toBe(true);
+    expect(claimedWithoutActing("वॉल्यूम बढ़ाओ", "हो गया।", false)).toBe(true);
+    expect(claimedWithoutActing("bluetooth on karo", "Ho gaya.", true)).toBe(false);
+    expect(claimedWithoutActing("aaj ka mausam kaisa hai", "Aaj dhoop hai.", false)).toBe(false);
   });
 
   it("leaves questions and genuine tool-backed replies alone", () => {

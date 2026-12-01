@@ -27,6 +27,18 @@ export interface CompatPreset {
   maxTokensField: "max_completion_tokens" | "max_tokens";
   /** Groq accepts `reasoning_effort` on gpt-oss/qwen; elsewhere it is left out. */
   reasoningEffort?: boolean;
+  /** Extra request-body fields for a model: switching a reasoning model's thinking off,
+   *  which is a large per-call latency win and is spelled differently per provider. */
+  extraBody?: (model: string) => Record<string, unknown> | undefined;
+  /** Credentials that carry more than a token. Cloudflare's URL holds the account id, so
+   *  its key is stored as "accountId:apiToken"; this turns one into the URL and token. */
+  endpoint?: (rawKey: string) => { url: string; token: string };
+  /** Models to route through, when the provider has no usable /models listing. */
+  staticModels?: string[];
+  /** Most requests allowed in flight at once. A hedge never targets a provider at its cap. */
+  maxConcurrent?: number;
+  /** A failure body that means "busy right now", not "out of quota" — benched briefly. */
+  busyBody?: RegExp;
 }
 
 export const OPENAI_COMPAT = {
@@ -55,14 +67,59 @@ export const OPENAI_COMPAT = {
     modelsUrl: "https://integrate.api.nvidia.com/v1/models",
     maxTokensField: "max_tokens",
   },
+  // Workers AI. Measured on the S20 FE 2026-11-30: glm-4.7-flash ~0.8s with tool calls
+  // correct; llama-3.3-70b-fast ~1.1-1.9s. The key is "accountId:apiToken".
+  cloudflare: {
+    label: "Cloudflare Workers AI",
+    chatUrl: "",
+    modelsUrl: "",
+    maxTokensField: "max_tokens",
+    endpoint: (raw) => {
+      const i = raw.indexOf(":");
+      const account = i > 0 ? raw.slice(0, i).trim() : "";
+      const token = i > 0 ? raw.slice(i + 1).trim() : "";
+      if (!/^[0-9a-f]{32}$/i.test(account) || !token) {
+        throw new Error("Cloudflare key must be accountId:apiToken");
+      }
+      return {
+        url: `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`,
+        token,
+      };
+    },
+    extraBody: (model) =>
+      /glm|qwen/i.test(model) ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+    staticModels: ["@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"],
+    busyBody: /capacity temporarily exceeded/i,
+  },
+  // Free tier is glm-4.7-flash / glm-4.5-flash only (the paid ones answer "Insufficient
+  // balance"). Measured 2026-11-30: 0.8-1.4s, but 2 of 8 calls were 429 code 1305
+  // "temporarily overloaded" and one stalled 24s — a last resort, one request at a time.
+  zai: {
+    label: "Z.ai",
+    chatUrl: "https://api.z.ai/api/paas/v4/chat/completions",
+    modelsUrl: "",
+    maxTokensField: "max_tokens",
+    extraBody: () => ({ thinking: { type: "disabled" } }),
+    staticModels: ["glm-4.7-flash", "glm-4.5-flash"],
+    maxConcurrent: 1,
+    busyBody: /"code"\s*:\s*"?1305\b|temporarily overloaded/i,
+  },
 } satisfies Record<string, CompatPreset>;
 
 export type CompatId = keyof typeof OPENAI_COMPAT;
 
 /** The pooled free providers, in the order the ladder tries them after Gemini/Groq.
  *  Mistral last: its free tier trains on what it's sent. */
-export const EXTRA_PROVIDERS = ["openrouter", "nvidia", "mistral"] as const;
+export const EXTRA_PROVIDERS = ["openrouter", "nvidia", "cloudflare", "zai", "mistral"] as const;
 export type ExtraProviderId = (typeof EXTRA_PROVIDERS)[number];
+
+const inFlight = new Map<string, number>();
+
+/** True while [provider] has as many requests running as its preset allows. */
+export function atCapacity(provider: string): boolean {
+  const cap = (OPENAI_COMPAT as Record<string, CompatPreset>)[provider]?.maxConcurrent;
+  return cap != null && (inFlight.get(provider) ?? 0) >= cap;
+}
 
 export function isCompatProvider(id: string): id is CompatId {
   return Object.prototype.hasOwnProperty.call(OPENAI_COMPAT, id);
@@ -91,18 +148,28 @@ export class OpenAICompatProvider implements LLMProvider {
     return this.name === "groq" && /^(gemini|gemma)/i.test(requested) ? GROQ_DEFAULT : requested;
   }
 
+  /** The URL and bearer token for one key — a preset with an `endpoint` derives both
+   *  from the stored credential, the rest use their fixed URL and the key as the token. */
+  private target(keyIndex: number): { url: string; token: string } {
+    const raw = this.key(keyIndex);
+    return this.preset.endpoint ? this.preset.endpoint(raw) : { url: this.preset.chatUrl, token: raw };
+  }
+
   /** Where and how the native phone operator should POST for this route. */
   async wire(route: { model: string; keyIndex: number }): Promise<ProviderWire> {
     const model = this.model(route.model);
+    const { url, token } = this.target(route.keyIndex);
+    const extraBody = this.preset.extraBody?.(model);
     return {
-      url: this.preset.chatUrl,
-      headers: { Authorization: `Bearer ${this.key(route.keyIndex)}` },
+      url,
+      headers: { Authorization: `Bearer ${token}` },
       model,
       format: "openai",
       maxTokensField: this.preset.maxTokensField,
       ...(this.preset.reasoningEffort && /gpt-oss|qwen/i.test(model)
         ? { reasoningEffort: "low" }
         : {}),
+      ...(extraBody ? { extraBody } : {}),
     };
   }
 
@@ -111,14 +178,28 @@ export class OpenAICompatProvider implements LLMProvider {
     tools: ToolDeclaration[],
     opts?: ChatOpts,
   ): Promise<LLMReply> {
+    inFlight.set(this.name, (inFlight.get(this.name) ?? 0) + 1);
+    try {
+      return await this.chatOnce(messages, tools, opts);
+    } finally {
+      inFlight.set(this.name, Math.max(0, (inFlight.get(this.name) ?? 1) - 1));
+    }
+  }
+
+  private async chatOnce(
+    messages: ChatMessage[],
+    tools: ToolDeclaration[],
+    opts?: ChatOpts,
+  ): Promise<LLMReply> {
     if (messages.some((message) => message.images?.length))
       throw new Error("This provider client cannot send images. Choose an image-capable route.");
     const keyIndex = opts?.keyIndex ?? 0;
-    const key = this.key(keyIndex);
+    const { url, token } = this.target(keyIndex);
     const model = this.model(opts?.model ?? this.cfg.model);
 
     const body = {
       model,
+      ...this.preset.extraBody?.(model),
       messages: toOpenAIMessages(messages),
       ...(tools.length ? { tools: toOpenAITools(tools), tool_choice: "auto" as const } : {}),
       // Cap generation for mechanical callers. Turn reasoning down too, but ONLY
@@ -129,11 +210,11 @@ export class OpenAICompatProvider implements LLMProvider {
         : {}),
     };
 
-    const res = await platformFetch(opts?.timeoutMs)(this.preset.chatUrl, {
+    const res = await platformFetch(opts?.timeoutMs)(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${key}`,
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(body),
       signal: opts?.signal,
@@ -147,8 +228,12 @@ export class OpenAICompatProvider implements LLMProvider {
 
     if (!res.ok) {
       const detail = await res.text();
-      throw new ProviderError(`${this.preset.label} ${res.status}`, {
-        status: res.status,
+      // "Busy right now" arrives as a 429 on some providers (Z.ai code 1305, Cloudflare
+      // "capacity temporarily exceeded"). Read as quota it climbs the day-long ladder, so
+      // it is reported as the 503 it is and gets the short overloaded bench instead.
+      const busy = res.status === 429 && this.preset.busyBody?.test(detail);
+      throw new ProviderError(`${this.preset.label} ${busy ? 503 : res.status}`, {
+        status: busy ? 503 : res.status,
         retryAfterMs: retryAfterMsFrom(res.headers, detail),
         // Long enough for errorClass.limitWindow to see which quota window hit.
         detail: detail.slice(0, 2_000),

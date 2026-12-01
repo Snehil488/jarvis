@@ -101,6 +101,7 @@ impl<R: Runtime> Phone<R> {
     unavailable_command!(start_wake_word());
     unavailable_command!(stop_wake_word());
     unavailable_command!(listen_now());
+    unavailable_command!(log_line(LogLineRequest));
     pub fn poll_wake_word(&self) -> crate::Result<crate::models::WakeStateResponse> {
         Ok(crate::models::WakeStateResponse { seq: 0, listening: false, pre_roll: None, speech: None, follow_up: None })
     }

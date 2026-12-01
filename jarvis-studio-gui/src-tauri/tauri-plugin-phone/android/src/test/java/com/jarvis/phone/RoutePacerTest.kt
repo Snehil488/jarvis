@@ -43,7 +43,8 @@ class RoutePacerTest {
         assertEquals(RoutePacer.MINUTE_MIN_MS, p.noteFailure(0, 429, "tokens per minute", 100))
         assertEquals(RoutePacer.MINUTE_MAX_MS, p.noteFailure(0, 429, "tokens per minute", 600_000))
         assertEquals(RoutePacer.MINUTE_DEFAULT_MS, p.noteFailure(0, 429, "tokens per minute", null))
-        assertEquals(RoutePacer.TRANSIENT_MS, p.noteFailure(1, 503, "high demand", null))
+        assertEquals(RoutePacer.OVERLOADED_MS, p.noteFailure(1, 503, "high demand", null))
+        assertEquals(RoutePacer.TRANSIENT_MS, p.noteFailure(1, 504, "timeout", null))
     }
 
     @Test fun aRouteTheHeadersSayIsOutOfTokensIsSkippedUntilItsReset() {
