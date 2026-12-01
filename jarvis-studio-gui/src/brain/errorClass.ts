@@ -95,6 +95,14 @@ export function isFatalForRoute(err: unknown): boolean {
   return status === 401 || status === 403 || status === 404 || status === 410;
 }
 
+/** The request never got an answer (timeout, dropped connection): what the provider is
+ *  doing, not what this key or prompt did, so a sibling key of the same model would stall
+ *  the same way. Live 2026-12-01: three Gemini keys each waited out a 30s timeout in turn. */
+export function isTransportFailure(err: unknown): boolean {
+  if (err instanceof ProviderError || isAbort(err)) return false;
+  return /network request|cancel|timed? ?out|failed to fetch|fetch failed|connection/.test(messageOf(err));
+}
+
 /** MODEL-level, not key-level: every key on this provider fails a missing model
  *  identically, so the ladder skips its sibling keys instead of burning an
  *  attempt per key on a route that cannot work. */
@@ -159,6 +167,22 @@ export function isRetryable(err: unknown): boolean {
     msg.includes("cors") ||
     msg.includes("not found")
   );
+}
+
+/**
+ * A provider failure body made safe for the log: no model reasoning text, no account or
+ * key identifiers, one line, capped. Bodies reach logcat (via the log bridge), where
+ * anything on the device can read them; the full detail stays in memory for the bench
+ * decision (limitWindow reads it there).
+ */
+export function logDetail(detail: string, max = 160): string {
+  return String(detail ?? "")
+    .replace(/"(reasoning_content|reasoning|thinking)"\s*:\s*"(?:\\.|[^"\\])*"/gi, '"$1":"[redacted]"')
+    .replace(/\borg_[a-z0-9]+/gi, "org_…")
+    .replace(/\b(?:gsk_|sk-|nvapi-|AIza)[\w-]{8,}/g, "[key]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
 }
 
 /** The caller hung up (AbortSignal). Never a provider's fault, never benched. */

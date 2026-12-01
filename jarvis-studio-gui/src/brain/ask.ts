@@ -23,7 +23,9 @@ import {
   isModelGone,
   isRateLimitSignal,
   isRetryable,
+  isTransportFailure,
   limitWindow,
+  logDetail,
   ProviderError,
   retiredModelReplacement,
 } from "./errorClass";
@@ -42,8 +44,9 @@ export class ExhaustedError extends Error {
 
 /**
  * Take a failed route out of rotation. Returns true when the failure is
- * MODEL-level (404), so the caller skips that model's sibling keys rather than
- * burning one attempt per key on a route that cannot work for any of them.
+ * MODEL-level (404, or a request that never got an answer), so the caller skips that
+ * model's sibling keys rather than burning one attempt per key on a route that cannot
+ * work for any of them.
  */
 function benchRoute(route: quota.Route, err: unknown): boolean {
   const detail = err instanceof ProviderError ? err.detail : String((err as Error)?.message ?? err);
@@ -73,14 +76,18 @@ function benchRoute(route: quota.Route, err: unknown): boolean {
   });
   console.warn(
     `[route] ${route.provider}/${route.model}#${route.keyIndex} benched ${quota.formatEta(held)}`,
-    detail.slice(0, 160),
+    logDetail(detail),
   );
   // A pooled provider's model that 404s is listed but not callable with this key —
   // swap in the next discovered candidate rather than losing the provider for a day.
   if (isModelGone(err) && (EXTRA_PROVIDERS as readonly string[]).includes(route.provider)) {
     markModelDead(route.provider, route.model);
   }
-  return isModelGone(err);
+  // A stall is remembered as slowness, so the next turn tries the other routes first
+  // instead of paying the same wait again (fastFirst).
+  const stalled = isTransportFailure(err);
+  if (stalled) noteLatency(route, SLOW_ROUTE_MS + 1);
+  return isModelGone(err) || stalled;
 }
 
 /**
@@ -178,6 +185,11 @@ export async function chatOverLadder(
   }
   let lastError: unknown = null;
   const skipModels = new Set<string>();
+  // Rough size of what is about to be sent (about 4 characters a token). Under-counting is
+  // the safe side: it only lets an oversized request through to be refused as before.
+  const estTokens = Math.ceil(
+    (convo.reduce((n, m) => n + (m.content?.length ?? 0), 0) + JSON.stringify(tools).length) / 4,
+  );
 
   // A per-minute limit benches its route for seconds, not minutes, so when every
   // route is out only briefly the right answer is ONE short wait — not "I've used
@@ -202,7 +214,10 @@ export async function chatOverLadder(
   }
   throw exhausted(cfg, allRoutes[0]?.model);
 
-  async function tryRoutes(routes: quota.Route[]): Promise<LLMReply | null> {
+  async function tryRoutes(all: quota.Route[]): Promise<LLMReply | null> {
+    // A route whose stated per-minute ceiling is below this request can never take it.
+    const fit = all.filter((r) => quota.fits(r, estTokens));
+    const routes = fit.length ? fit : all;
     for (const [i, first] of routes.entries()) {
       if (skipModels.has(first.model)) continue;
       // A different model to hedge with if `first` is slow (see chatHedged).
@@ -218,7 +233,9 @@ export async function chatOverLadder(
         );
       let route = first;
       try {
-        const answered = await chatHedged(first, backup);
+        // Wait out a stalled route only while another one is left to try.
+        const more = routes.slice(i + 1).some((r) => !skipModels.has(r.model) && quota.usable(r));
+        const answered = await chatHedged(first, backup, more ? CHAT_ATTEMPT_MS : undefined);
         const reply = answered.reply;
         route = answered.route;
         // A chat turn's latency was invisible: a phone command sometimes sat 27–34s before
@@ -277,6 +294,12 @@ export async function chatOverLadder(
           skipModels.add(route.model);
           continue;
         }
+        // Too big for this model: the route isn't spent, so don't bench it for the small
+        // requests behind this one. Its stated ceiling is learned and gates the next turn.
+        if (err instanceof ProviderError && err.status === 413 && quota.learnLimit(route, err.detail)) {
+          skipModels.add(route.model);
+          continue;
+        }
         // A failure the ladder can't route around is the caller's problem, not a reason
         // to replay it against every other model.
         if (!isRetryable(err)) throw err;
@@ -297,13 +320,20 @@ export async function chatOverLadder(
   async function chatHedged(
     first: quota.Route,
     backup: quota.Route | undefined,
+    attemptMs?: number,
   ): Promise<{ reply: LLMReply; route: quota.Route; ms: number }> {
     type Settled = { ok: true; reply: LLMReply } | { ok: false; err: unknown };
     const started = Date.now();
     const ask = (route: quota.Route, signal: AbortSignal): Promise<Settled> => {
       opts?.onRouteEvent?.("request");
       return providerFor(cfg, route.provider)
-        .chat(convo, tools, { ...opts, model: route.model, keyIndex: route.keyIndex, signal })
+        .chat(convo, tools, {
+          ...opts,
+          model: route.model,
+          keyIndex: route.keyIndex,
+          signal,
+          timeoutMs: opts?.timeoutMs ?? attemptMs,
+        })
         .then(
           (reply): Settled => ({ ok: true, reply }),
           (err: unknown): Settled => ({ ok: false, err }),
@@ -353,6 +383,11 @@ export async function chatOverLadder(
  *  turns answer in 1.5–2.5s (measured 2026-09-26); 6s left a stalled route holding the
  *  turn for 5-8s on 2026-11-30. */
 const HEDGE_AFTER_MS = 2_500;
+
+/** Longest one chat attempt waits while other routes are left. The platform default is
+ *  30s, and a stalled provider cost a turn 90s across its keys (2026-12-01); slow-but-live
+ *  answers (the hard turns) have taken up to ~15s. The last route keeps the full default. */
+const CHAT_ATTEMPT_MS = 20_000;
 
 /** An AbortController that also aborts when `parent` does. */
 function linkedAbort(parent?: AbortSignal): AbortController {

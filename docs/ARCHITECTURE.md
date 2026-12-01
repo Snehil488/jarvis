@@ -192,6 +192,24 @@ route whose recent average is over 8s behind the rest (remembered 10 minutes; qu
 kept among the others; it still answers if they all fail). The native ladder does the same
 through hedging — a route that wins a hedge race is asked first from then on.
 
+A stalled route is the expensive case (2026-12-01: three Gemini keys each waited out the 30s
+default in turn — a 118s turn). `ask.ts` now caps one chat attempt at 20s while another route
+is left (the last keeps the default), treats a timeout or dropped connection as a failure of
+the whole model (`errorClass.isTransportFailure`: its other keys are skipped this turn, since
+they would stall the same way), and records it as slowness so `fastFirst()` tries the other
+routes first next turn.
+
+**Oversized requests.** A 413 "Request too large … TPM: Limit N" means this prompt can never
+fit that model, not that the route is spent. The ladder learns N (`quota.learnLimit`), skips
+the model for this turn without benching it, and `quota.fits()` keeps requests whose rough size
+(about 4 chars a token) exceeds a learned ceiling off that model from then on, so small turns
+still use it. A stale ceiling is not forgotten when the Groq tier changes; `learned` survives
+`quota.clear()` on purpose.
+
+Failure bodies reach logcat through the log bridge, so `errorClass.logDetail` strips model
+reasoning, account ids and key-shaped tokens before a body is logged, and an empty reply
+reports only its `finish_reason` and reasoning length (`OpenAICompatProvider`, `NativeOperator`).
+
 ### Gemini request details that cost a day each
 
 - **Turning thinking off is generation-specific** (measured on the device, 2026-09-25):

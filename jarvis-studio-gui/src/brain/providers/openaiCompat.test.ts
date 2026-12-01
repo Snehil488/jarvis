@@ -42,6 +42,15 @@ describe("OpenAICompatProvider — empty replies", () => {
     expect(isRetryable(err)).toBe(true);
   });
 
+  it("reports why a reply was empty without carrying the model's reasoning", async () => {
+    // Live 2026-12-01: NVIDIA's reasoning models returned null content and the whole body,
+    // chain of thought included, was logged.
+    body = { choices: [{ message: { content: null, reasoning_content: "SECRET THINKING" }, finish_reason: "length" }] };
+    const err = (await ask().catch((e) => e)) as ProviderError;
+    expect(err.detail).toBe("empty reply (finish_reason=length, reasoning_chars=15)");
+    expect(err.detail).not.toContain("SECRET");
+  });
+
   it("still returns a real answer", async () => {
     body = { choices: [{ message: { role: "assistant", content: " Hello. " } }] };
     await expect(ask()).resolves.toEqual({ text: "Hello.", toolCalls: [] });

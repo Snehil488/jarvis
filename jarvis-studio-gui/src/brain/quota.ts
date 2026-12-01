@@ -284,6 +284,15 @@ export function learnLimit(
   return parsed;
 }
 
+/** False when the provider has told us this model's per-minute token ceiling and the
+ *  request alone is bigger than it: no wait makes it fit, so it is skipped rather than sent
+ *  (Groq 413'd the same oversized chat prompt on two models in a row, 2026-12-01). */
+export function fits(route: Route, estTokens: number): boolean {
+  ensureLoaded();
+  const tpm = learned.get(`${route.provider}${SEP}${route.model}`)?.tpm;
+  return tpm == null || estTokens <= tpm;
+}
+
 export function learnedLimits(route: Route): Record<string, number> {
   return { ...(learned.get(`${route.provider}${SEP}${route.model}`) ?? {}) };
 }

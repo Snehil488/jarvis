@@ -227,6 +227,68 @@ describe("chatOverLadder hedging a slow route", () => {
   });
 });
 
+describe("chatOverLadder when a provider stalls", () => {
+  const stall = () => new Error("Network request to generativelanguage.googleapis.com failed: Request canceled");
+  const nv: BrainConfig = { tier: "groq", model: "openai/gpt-oss-120b", keys: { nvidia: ["n1", "n2"] } };
+  beforeEach(() => {
+    quota.setStorage(fakeKV());
+    quota.reset();
+    setCatalogStorage(fakeKV());
+    resetLatency();
+    chat.mockReset();
+  });
+
+  it("skips the stalled model's other keys, caps the wait while routes remain, and remembers it", async () => {
+    // Live 2026-12-01: three Gemini keys each waited out a 30s timeout in turn (~90s).
+    setCatalog({ nvidia: ["stall/model", "ok/model"] });
+    chat.mockImplementation((_c: unknown, _t: unknown, o: { model: string }) =>
+      o.model === "stall/model" ? Promise.reject(stall()) : Promise.resolve({ text: "ok", toolCalls: [] }),
+    );
+    await expect(chatOverLadder([{ role: "user", content: "hi" }], [], nv)).resolves.toEqual({
+      text: "ok",
+      toolCalls: [],
+    });
+    const models = chat.mock.calls.map((c) => c[2].model);
+    expect(models).toEqual(["stall/model", "ok/model"]); // not stall/model#1 as well
+    expect(chat.mock.calls[0]![2].timeoutMs).toBe(20_000);
+    expect(
+      fastFirst([{ provider: "nvidia", model: "stall/model", keyIndex: 0 },
+        { provider: "nvidia", model: "ok/model", keyIndex: 0 }])[0]!.model,
+    ).toBe("ok/model");
+  });
+
+  it("doesn't send an oversized request to a model whose ceiling it exceeds, or bench it for one", async () => {
+    // Live 2026-12-01: Groq answered 413 "Request too large … TPM: Limit 8000" on two models
+    // in a row, then sat benched for the small requests that followed.
+    setCatalog({ nvidia: ["small/model", "big/model"] });
+    chat.mockImplementation((_c: unknown, _t: unknown, o: { model: string }) =>
+      o.model === "small/model"
+        ? Promise.reject(
+            new ProviderError("NVIDIA NIM 413", {
+              status: 413,
+              detail: "Request too large for model small/model on tokens per minute (TPM): Limit 100, Requested 2000",
+            }),
+          )
+        : Promise.resolve({ text: "ok", toolCalls: [] }),
+    );
+    const long = [{ role: "user" as const, content: "x".repeat(4_000) }];
+    await expect(chatOverLadder(long, [], nv)).resolves.toMatchObject({ text: "ok" });
+    expect(quota.usable({ provider: "nvidia", model: "small/model", keyIndex: 0 })).toBe(true);
+    chat.mockClear();
+    await chatOverLadder(long, [], nv); // ceiling learned: not even tried
+    expect(chat.mock.calls.map((c) => c[2].model)).toEqual(["big/model"]);
+    chat.mockClear();
+    await chatOverLadder([{ role: "user", content: "hi" }], [], nv); // a small request still goes first
+    expect(chat.mock.calls[0]![2].model).toBe("small/model");
+  });
+
+  it("leaves the last route on the full default wait", async () => {
+    chat.mockResolvedValue({ text: "hi", toolCalls: [] });
+    await chatOverLadder([{ role: "user", content: "hi" }], [], cfg);
+    expect(chat.mock.calls[0]![2].timeoutMs).toBeUndefined();
+  });
+});
+
 describe("rejectsTools", () => {
   const e400 = (detail: string) => new ProviderError("400", { status: 400, detail });
   it("marks only a model that says it can't call tools", () => {

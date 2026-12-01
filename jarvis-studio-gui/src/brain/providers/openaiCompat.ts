@@ -258,9 +258,11 @@ export class OpenAICompatProvider implements LLMProvider {
     // nemotron did this 3× in a row on 2026-09-23 and the reply would have been
     // blank. As a 5xx the ladder benches the route briefly and tries the next one.
     if (!text && !toolCalls.length) {
+      // Say why it was empty, not what the model wrote: the body can carry its reasoning.
+      const choice = json?.choices?.[0] as { finish_reason?: string; message?: { reasoning_content?: string } } | undefined;
       throw new ProviderError(`${this.preset.label} returned an empty reply`, {
         status: 502,
-        detail: JSON.stringify(json ?? null).slice(0, 2_000),
+        detail: `empty reply (finish_reason=${choice?.finish_reason ?? "none"}, reasoning_chars=${choice?.message?.reasoning_content?.length ?? 0})`,
       });
     }
     quota.onSuccess(route);
