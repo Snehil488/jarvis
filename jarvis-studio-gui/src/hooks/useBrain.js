@@ -2516,7 +2516,7 @@ export function useBrain() {
     if (mutedRef.current) return;
     try {
       setStatus("speaking");
-      await webSpeechTTS.speak("Working on it, sir.", {
+      await webSpeechTTS.speak("Working on it, Boss.", {
         lang: normalizeSpeechLanguage(storedRef.current.language),
         voice: storedRef.current.voicePreset || "device",
       });
