@@ -59,8 +59,17 @@ export function useModels({ stored, secretsReady, pushWarning }) {
       openrouter: stored.openrouterKey,
       mistral: stored.mistralKey,
       nvidia: stored.nvidiaKey,
+      cloudflare: stored.cloudflareKey,
+      zai: stored.zaiKey,
     });
-  }, [secretsReady, stored.openrouterKey, stored.mistralKey, stored.nvidiaKey]);
+  }, [
+    secretsReady,
+    stored.openrouterKey,
+    stored.mistralKey,
+    stored.nvidiaKey,
+    stored.cloudflareKey,
+    stored.zaiKey,
+  ]);
   useEffect(() => {
     void refreshPooled();
   }, [refreshPooled]);

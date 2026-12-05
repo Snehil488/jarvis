@@ -150,7 +150,16 @@ export function savePcConfig(cfg) {
 // smart routing's ranking, which holds exactly what each keyed provider's own model
 // listing returned (non-chat models already dropped) and forgets a provider when its
 // key goes. Pooled models that 404'd with this key are left out.
-const PICKER_ORDER = ["gemini", "vertex", "groq", "openrouter", "nvidia", "mistral"];
+const PICKER_ORDER = [
+  "gemini",
+  "vertex",
+  "groq",
+  "openrouter",
+  "nvidia",
+  "cloudflare",
+  "zai",
+  "mistral",
+];
 export function reachableModels(ranked = []) {
   return PICKER_ORDER.map((provider) => ({
     provider,

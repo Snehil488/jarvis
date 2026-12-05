@@ -33,7 +33,7 @@ import {
 // turns the worst case into a clean, honest refusal.
 const PROMPT_TIMEOUT_MS = 90_000;
 
-export function useTaskCenter() {
+export function useTaskCenter({ onTaskStartRef } = {}) {
   const [agentTasks, setAgentTasks] = useState(loadRecoveredTaskShells);
   const [workflowTasks, setWorkflowTasks] = useState([]);
   const [dismissedWorkflows, setDismissedWorkflows] = useState(new Set());
@@ -77,6 +77,7 @@ export function useTaskCenter() {
   const requestPhoneStop = useCallback(() => {
     phoneTaskStopRef.current = true;
   }, []);
+  const announcedTasksRef = useRef(new Set());
 
   // ── Consequential-action approval (R2/R3) ───────────────────────────────────
   // The operator classifies each action's risk and refuses to run an R2 (external
@@ -130,9 +131,17 @@ export function useTaskCenter() {
     }
     if (ev.event === "agent_task" && (ev.data?.kind === "phone" || ev.data?.kind === "tv")) {
       phoneTaskStopRef.current = false;
+      const id = ev.data?.id;
+      if (id && !announcedTasksRef.current.has(id)) {
+        announcedTasksRef.current.add(id);
+        onTaskStartRef?.current?.();
+      }
+    }
+    if (ev.event === "agent_task_end" && ev.data?.id) {
+      announcedTasksRef.current.delete(ev.data.id);
     }
     setAgentTasks((prev) => reduceTaskCenterAgentEvent(prev, ev));
-  }, []);
+  }, [onTaskStartRef]);
 
   const phoneTaskActive = agentTasks.some(
     (task) => task.kind === "phone" && ACTIVE_TASK_STATES.has(task.status),

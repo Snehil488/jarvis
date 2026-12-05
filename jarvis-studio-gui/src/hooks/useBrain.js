@@ -34,6 +34,7 @@ import { createBrain } from "../brain";
 import { createStore } from "../brain/memory/store";
 import { MemorySyncExchange } from "../brain/memory/sync";
 import { normalizeAutoStopSec, normalizeSpeechLanguage } from "../brain/platform/stt";
+import { webSpeechTTS } from "../brain/platform/webspeech";
 import { normalizeWakeRange, normalizeWakeSensitivity } from "../brain/platform/wakeword";
 import { useChatActivity } from "./useChatActivity";
 import { WA_MODES, reachableModels, toBrainConfig } from "./brain/storage";
@@ -74,7 +75,8 @@ export function useBrain() {
   } = useStoredConfig(pushWarning);
   const [status, setStatus] = useState("idle");
   const [messages, setMessages] = useState([]);
-  const tasks = useTaskCenter();
+  const onTaskStartRef = useRef(null);
+  const tasks = useTaskCenter({ onTaskStartRef });
   const { agentTasks, setAgentTasks, phoneTaskStopRef, taskCenterActive } = tasks;
 
   // ── Shared refs ─────────────────────────────────────────────────────────────
@@ -127,6 +129,22 @@ export function useBrain() {
     listeningRef,
     listenStartingRef,
   });
+  useEffect(() => {
+    onTaskStartRef.current = () => {
+      if (mutedRef.current) return;
+      void (async () => {
+        try {
+          setStatus("speaking");
+          await webSpeechTTS.speak("I am on it, Boss.", {
+            lang: normalizeSpeechLanguage(storedRef.current.language),
+            voice: storedRef.current.voicePreset || "device",
+          });
+        } finally {
+          if (busyRef.current) setStatus("thinking");
+        }
+      })();
+    };
+  }, [mutedRef, storedRef]);
   const { stopPhoneTask, stopTask, stopAllTasks } = useTaskStops({
     journaledPhone: tasks.journaledPhone,
     requestPhoneStop: tasks.requestPhoneStop,
@@ -278,6 +296,8 @@ export function useBrain() {
       has_openrouter_key: Boolean(stored.openrouterKey),
       has_mistral_key: Boolean(stored.mistralKey),
       has_nvidia_key: Boolean(stored.nvidiaKey),
+      has_cloudflare_key: Boolean(stored.cloudflareKey),
+      has_zai_key: Boolean(stored.zaiKey),
       has_tavily_key: Boolean(stored.tavilyKey),
       has_keenable_key: Boolean(stored.keenableKey),
       storage_dir: "device",

@@ -82,6 +82,8 @@ export function useStoredConfig(pushWarning) {
         ["openrouterKey", "openrouter_api_key"],
         ["mistralKey", "mistral_api_key"],
         ["nvidiaKey", "nvidia_api_key"],
+        ["cloudflareKey", "cloudflare_api_key"],
+        ["zaiKey", "zai_api_key"],
         ["tavilyKey", "tavily_api_key"],
         ["keenableKey", "keenable_api_key"],
       ]
