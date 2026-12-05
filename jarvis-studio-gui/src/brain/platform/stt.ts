@@ -50,6 +50,63 @@ function pickRecordMime(): string {
   return "";
 }
 
+const TICK_MS = 100;
+const SILENT_TICKS = 14; // 1.4 s of quiet after speech
+// Speech again after this much quiet (400 ms) means the speaker went on to another part
+// ("turn on the torch … and set an alarm"), and from then on it takes LONG_SILENT_TICKS
+// (2 s) of quiet to end: a 1.2 s pause between parts plus a word's fade reached the old
+// 1.4 s and sent half a chain (2026-12-04 audit). The wake capture does the same
+// (CommandCapture in WakePreRoll.kt).
+const RESUME_GAP_TICKS = 4;
+const LONG_SILENT_TICKS = 20;
+const NO_SPEECH_TICKS = 80; // 8 s with nothing that stands out
+
+/** How a recording ended. */
+export interface SpeechEnd {
+  /** Something stood out from the room. False: it ended with nothing said. */
+  heard: boolean;
+  /** The quiet it waited for (the per-request timings): 1.4 s, 2 s after a resume, or
+   *  the no-speech limit. */
+  silenceMs: number;
+}
+
+/**
+ * Has the speaker finished? null while they may still be talking. `levels` is the RMS of
+ * each tick since the mic opened. The room level is re-judged over the whole recording
+ * every time, so a command that starts the instant the mic opens still counts once the
+ * room behind it has been heard. `noSpeechTicks`: how long to wait when nothing is said.
+ * ponytail: plain energy VAD (the wake engine has its own, WakePreRoll.kt) — swap for a
+ * model VAD (Silero) if loud rooms keep it from ending; tapping the mic always works.
+ */
+export function speechEnd(levels: number[], noSpeechTicks = NO_SPEECH_TICKS): SpeechEnd | null {
+  const live = levels.filter((v) => v > 0); // exact zeros: mic or analyser still opening
+  if (live.length < SILENT_TICKS) return null;
+  const room = [...live].sort((a, b) => a - b)[Math.floor(live.length / 10)];
+  const loud = Math.max(0.01, room * 2);
+  let last = -1; // the last tick of the last run of 2+ loud ones (a lone one is a blip)
+  let run = 0;
+  let quietest = Infinity;
+  let resumed = false;
+  levels.forEach((level, i) => {
+    // Loud must also be a rise: the WebView's noise suppressor takes ~2 s to settle on a
+    // noisy room, and that only ever falls (measured in Chromium, 0.015 → 0.004).
+    run = level > loud && level > quietest * 1.5 ? run + 1 : 0;
+    if (run >= 2) {
+      // i - run - last: the quiet ticks between the last speech and this run's first tick.
+      if (last >= 0 && i - run - last >= RESUME_GAP_TICKS) resumed = true;
+      last = i;
+    }
+    if (level > 0) quietest = Math.min(quietest, level);
+  });
+  if (last < 0) {
+    return live.length >= noSpeechTicks
+      ? { heard: false, silenceMs: noSpeechTicks * TICK_MS }
+      : null;
+  }
+  const silent = resumed ? LONG_SILENT_TICKS : SILENT_TICKS;
+  return levels.length - 1 - last >= silent ? { heard: true, silenceMs: silent * TICK_MS } : null;
+}
+
 /** Records a single push-to-talk turn from the microphone. */
 export class MicRecorder {
   private recorder: MediaRecorder | null = null;
@@ -147,6 +204,38 @@ export class MicRecorder {
       void this.audioCtx.close().catch(() => {});
       this.audioCtx = null;
     }
+  }
+
+  /** Calls `done` once, when the speaker has finished (or `noSpeechMs` passed with nothing
+   *  said). Ends with the recording. Without Web Audio it never calls, and the recording
+   *  runs until it's stopped by hand. */
+  onSpeechEnd(done: (end: SpeechEnd) => void, noSpeechMs = NO_SPEECH_TICKS * TICK_MS): void {
+    const recorder = this.recorder;
+    if (!recorder || !this.stream || typeof AudioContext === "undefined") return;
+    const ctx = new AudioContext();
+    void ctx.resume().catch(() => {});
+    const analyser = ctx.createAnalyser();
+    // Each tick reads the newest fftSize samples: 4096 is ~85 ms of the 100 ms at 48 kHz.
+    // 2048 (~43 ms) skipped over half of every tick, so soft speech read as silence
+    // (2026-12-04 audit).
+    analyser.fftSize = 4096;
+    ctx.createMediaStreamSource(this.stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    const levels: number[] = [];
+    const noSpeechTicks = Math.round(noSpeechMs / TICK_MS);
+    const timer = setInterval(() => {
+      const over = this.recorder !== recorder || !this.recording;
+      let end: SpeechEnd | null = null;
+      if (!over) {
+        analyser.getFloatTimeDomainData(samples);
+        levels.push(Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length));
+        end = speechEnd(levels, noSpeechTicks);
+        if (!end) return;
+      }
+      clearInterval(timer);
+      void ctx.close().catch(() => {});
+      if (end) done(end);
+    }, TICK_MS);
   }
 
   /** Stop and return the recorded audio (or null if nothing captured). */
@@ -381,6 +470,37 @@ export function isNoiseTranscript(text: string): boolean {
     .trim();
   if (!norm) return true;
   return HALLUCINATION_PHRASES.has(norm) || PROMPT_ECHO.test(norm);
+}
+
+/*
+ * A spoken request that ends on a joiner — "turn on the torch and", "…, then", "torch on
+ * aur", a trailing comma — was cut by a pause in the middle of a chain: the pause ended
+ * the recording, not the request (2026-12-04, "chained commands hardly work"). useVoice
+ * listens on for the rest instead of running half of it. Kept here beside
+ * isNoiseTranscript, not in the Rust core: like it, this screens what the recogniser wrote
+ * before anything reaches the brain.
+ */
+/** What Whisper writes after a line that broke off: "and...", "and.", "and -". */
+const BROKEN_OFF = /[\s.…!?\-–—]+$/;
+const JOINER = /(?:,|\b(?:and|then|also|plus|aur|phir))$/i;
+/** Endings that only look like one: a name ("open Disney Plus", "Apple TV plus": Whisper
+ *  capitalises the name before it) and Hinglish "a bit / one more" ("volume thoda aur"). */
+const NOT_JOINED = [/\b[A-Z]\S*\s+[Pp]lus$/, /\b(?:thoda|ek|kuch)\s+aur$/i];
+
+/** Does this transcript stop on a joiner, so more was coming? */
+export function endsOnJoiner(text: string): boolean {
+  const t = (text || "").replace(BROKEN_OFF, "");
+  return JOINER.test(t) && !NOT_JOINED.some((re) => re.test(t));
+}
+
+/** A chain's first part (it ends on a joiner) and what was said after it, as one request.
+ *  With nothing more said, the first part alone, its dangling joiner dropped. */
+export function joinChain(first: string, rest: string): string {
+  let t = (first || "").replace(BROKEN_OFF, "");
+  const more = (rest || "").trim();
+  if (more) return `${t} ${more}`;
+  while (endsOnJoiner(t)) t = t.replace(JOINER, "").replace(BROKEN_OFF, "");
+  return t.trim();
 }
 
 /** True when this WebView can capture microphone audio. */

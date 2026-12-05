@@ -1,15 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LLMReply } from "./providers";
+import { ProviderError } from "./errorClass";
 
 const replies: LLMReply[] = [];
+// The error the ladder throws on its next call instead of replying, once.
+let ladderError: Error | undefined;
 const seen: string[][] = [];
 const seenTools: string[][] = [];
+const seenForce: Array<boolean | undefined> = [];
 let onReply: (() => void) | undefined;
-vi.mock("./ask", () => ({
-  chatOverLadder: async (convo: Array<{ content: string }>, tools?: Array<{ name: string }>) => {
+vi.mock("./ask", async (importOriginal) => ({
+  ExhaustedError: (await importOriginal<typeof import("./ask")>()).ExhaustedError,
+  chatOverLadder: async (
+    convo: Array<{ content: string }>,
+    tools?: Array<{ name: string }>,
+    _cfg?: unknown,
+    _onFallback?: unknown,
+    opts?: { forceTool?: boolean; signal?: AbortSignal },
+  ) => {
     seen.push(convo.map((m) => m.content));
     seenTools.push((tools ?? []).map((t) => t.name));
+    seenForce.push(opts?.forceTool);
     onReply?.();
+    // The real ladder rejects as soon as the request's signal aborts.
+    if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const error = ladderError;
+    ladderError = undefined;
+    if (error) throw error;
     return replies.shift() ?? { text: "(script exhausted)", toolCalls: [] };
   },
 }));
@@ -40,12 +57,15 @@ import {
   answeredPhoneWithoutLooking,
   answeredTvWithoutLooking,
   claimedWithoutActing,
+  pastResults,
+  restatesPastResult,
   runTurn,
 } from "./loop";
 import type { DispatchDeps } from "./tools/dispatch";
 import { toolPalette, turnPalette } from "./tools/registry";
-import type { ToolResult } from "./types";
+import type { ChatMessage, ToolResult } from "./types";
 import { WorkflowJournal } from "./workflow";
+import { NOT_REVIEWED } from "./completion";
 
 const full = toolPalette(
   { tier: "gemini", model: "m", keys: { gemini: ["k"] } },
@@ -63,8 +83,10 @@ const ask = (text: string) => runTurn([{ role: "user", content: text }], full, d
 
 beforeEach(() => {
   replies.length = 0;
+  ladderError = undefined;
   seen.length = 0;
   seenTools.length = 0;
+  seenForce.length = 0;
   dispatched.length = 0;
   operationIds.length = 0;
   results.length = 0;
@@ -74,12 +96,24 @@ beforeEach(() => {
 
 it("shows rejected model calls as not run, tolerates malformed arguments and hides their payloads", async () => {
   const onToolActivity = vi.fn();
-  replies.push({ text: "", toolCalls: [{ id: "bad", name: "set_volume", args: { level: 101, secret: "SECRET" } },
-    { id: "null", name: "get_time", args: null as unknown as Record<string, unknown> }] },
-    { text: "The calls could not run.", toolCalls: [] });
+  replies.push(
+    {
+      text: "",
+      toolCalls: [
+        { id: "bad", name: "set_volume", args: { level: 101, secret: "SECRET" } },
+        { id: "null", name: "get_time", args: null as unknown as Record<string, unknown> },
+      ],
+    },
+    { text: "The calls could not run.", toolCalls: [] },
+  );
   await runTurn([{ role: "user", content: "Set volume" }], full, { ...deps, onToolActivity });
   expect(dispatched).toHaveLength(0);
-  expect(onToolActivity.mock.calls.map(([event]) => event.state)).toEqual(["queued", "not_run", "queued", "not_run"]);
+  expect(onToolActivity.mock.calls.map(([event]) => event.state)).toEqual([
+    "queued",
+    "not_run",
+    "queued",
+    "not_run",
+  ]);
   expect(JSON.stringify(onToolActivity.mock.calls)).not.toContain("SECRET");
 });
 
@@ -87,14 +121,20 @@ describe("bounded orchestration", () => {
   const call = (name: string, args: Record<string, unknown>, id = name) => ({ id, name, args });
   it("extends for new progress, then stops at the adaptive hard limit", async () => {
     const journal = new WorkflowJournal();
-    for (let i = 0; i < 8; i++) replies.push({ text: "", toolCalls: [call("web_search", { query: `source ${i}` })] });
+    for (let i = 0; i < 8; i++)
+      replies.push({ text: "", toolCalls: [call("web_search", { query: `source ${i}` })] });
     await runTurn([{ role: "user", content: "Research sources" }], full, { ...deps, journal });
     expect(dispatched).toHaveLength(6);
     expect(journal.list()[0].metrics).toMatchObject({ budget_extensions: 3, proposed_calls: 6 });
   });
   it("bounds a large single reply before running excess actions", async () => {
     const journal = new WorkflowJournal();
-    replies.push({ text: "", toolCalls: Array.from({ length: 30 }, (_, i) => call("web_search", { query: `q${i}` }, `${i}`)) });
+    replies.push({
+      text: "",
+      toolCalls: Array.from({ length: 30 }, (_, i) =>
+        call("web_search", { query: `q${i}` }, `${i}`),
+      ),
+    });
     await runTurn([{ role: "user", content: "Research" }], full, { ...deps, journal });
     expect(dispatched).toHaveLength(24);
     expect(journal.list()[0].state).toBe("suspended");
@@ -105,7 +145,9 @@ describe("bounded orchestration", () => {
     let active = 0;
     let maxActive = 0;
     let finishFirst!: () => void;
-    const first = new Promise<void>((resolve) => { finishFirst = resolve; });
+    const first = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
     const order: string[] = [];
     dispatchHook = async (spec) => {
       active++;
@@ -117,23 +159,44 @@ describe("bounded orchestration", () => {
       active--;
       return { ok: true, summary: `${spec.type} returned` };
     };
-    replies.push({ text: "", toolCalls: [call("get_time", {}), call("get_day", {}), call("set_volume", { level: 40 })] },
-      { text: "Done", toolCalls: [] });
-    const output = await runTurn([{ role: "user", content: "Check time, date and set volume" }], full, { ...deps, journal });
+    replies.push(
+      {
+        text: "",
+        toolCalls: [call("get_time", {}), call("get_day", {}), call("set_volume", { level: 40 })],
+      },
+      { text: "Done", toolCalls: [] },
+    );
+    const output = await runTurn(
+      [{ role: "user", content: "Check time, date and set volume" }],
+      full,
+      { ...deps, journal },
+    );
     expect(maxActive).toBe(2);
     expect(order).toEqual(["time", "day", "set_volume"]);
     expect(output.toolResults).toHaveLength(3);
     const saved = journal.list()[0];
-    expect(saved.results.map((r) => r.result_id)).toEqual(output.toolResults.map((r) => r.result!.result_id));
+    expect(saved.results.map((r) => r.result_id)).toEqual(
+      output.toolResults.map((r) => r.result!.result_id),
+    );
     expect(saved.metrics).toMatchObject({ parallel_reads: 2, tool_calls: 3 });
     expect(saved.operations).toHaveLength(1);
   });
   it("preserves all started read receipts after STOP and never starts the queued write", async () => {
     const journal = new WorkflowJournal();
     let stop = false;
-    dispatchHook = async () => { stop = true; return { ok: true, summary: "read completed" }; };
-    replies.push({ text: "", toolCalls: [call("get_time", {}), call("get_day", {}), call("set_volume", { level: 40 })] });
-    await runTurn([{ role: "user", content: "Read then set volume" }], full, { ...deps, journal, shouldStopPhoneTask: () => stop });
+    dispatchHook = async () => {
+      stop = true;
+      return { ok: true, summary: "read completed" };
+    };
+    replies.push({
+      text: "",
+      toolCalls: [call("get_time", {}), call("get_day", {}), call("set_volume", { level: 40 })],
+    });
+    await runTurn([{ role: "user", content: "Read then set volume" }], full, {
+      ...deps,
+      journal,
+      shouldStopPhoneTask: () => stop,
+    });
     expect(dispatched).toEqual(["time", "day"]);
     expect(journal.list()[0].results).toHaveLength(2);
     expect(journal.list()[0].outcome).toBe("cancelled");
@@ -142,10 +205,17 @@ describe("bounded orchestration", () => {
     const journal = new WorkflowJournal();
     const run = journal.begin("Set volume to 40");
     run.scope = { onlyTools: ["get_time", "set_volume"], informationOnly: false };
-    replies.push({ text: "", toolCalls: [call("set_volume", { level: 40 })] },
+    replies.push(
+      { text: "", toolCalls: [call("set_volume", { level: 40 })] },
       { text: "", toolCalls: [call("get_time", {})] },
-      { text: "", toolCalls: [call("set_volume", { level: 40 })] }, { text: "Done", toolCalls: [] });
-    await runTurn([{ role: "user", content: run.objective }], full, { ...deps, journal, resumeRun: run });
+      { text: "", toolCalls: [call("set_volume", { level: 40 })] },
+      { text: "Done", toolCalls: [] },
+    );
+    await runTurn([{ role: "user", content: run.objective }], full, {
+      ...deps,
+      journal,
+      resumeRun: run,
+    });
     expect(dispatched).toEqual(["time", "set_volume"]);
     expect(journal.list()).toHaveLength(1);
   });
@@ -341,8 +411,81 @@ describe("validated and deduplicated execution", () => {
       },
       answer,
     );
-    await ask("Set an alarm at seven");
+    // Compound, so the first verified alarm doesn't end the turn on its receipt.
+    await ask("Set an alarm at seven and then check the time");
     expect(dispatched).toEqual(["clock", "time"]);
+  });
+
+  // An accepted Clock intent: Android can't read alarms back, so it is never confirmed.
+  const clockIntent = (summary: string): ToolResult => ({
+    ok: true,
+    summary,
+    verification: {
+      status: "unverified",
+      method: "android_clock_intent_accepted",
+      expected: { hour: 7, minute: 0 },
+    },
+  });
+
+  it("runs the rest of a chain after an alarm Clock can't confirm, and says where it stands", async () => {
+    results.push(clockIntent("Sent the 07:00 alarm request to your Clock app."), {
+      ok: true,
+      summary: "Do Not Disturb on.",
+    });
+    replies.push(
+      { text: "", toolCalls: [call("a", "set_alarm", { hour: 7, minute: 0 })] },
+      { text: "", toolCalls: [call("b", "device_control", { action: "dnd_on" })] },
+      { text: "Alarm set for 7 and Do Not Disturb is on.", toolCalls: [] },
+    );
+    const out = await ask("set an alarm for 7am and turn on do not disturb");
+    expect(dispatched).toEqual(["clock", "device"]);
+    // Not "couldn't finish", and the alarm isn't called failed: it ran, unconfirmed.
+    expect(out.reply).toBe(
+      "Here's where that stands, sir: (unconfirmed) Sent the 07:00 alarm request to your Clock app. — Do Not Disturb on.",
+    );
+  });
+
+  it("still refuses a repeat of that alarm, through a phone task or with a label", async () => {
+    results.push(clockIntent("Sent the 07:00 alarm request to your Clock app."));
+    replies.push(
+      { text: "", toolCalls: [call("a", "set_alarm", { hour: 7, minute: 0 })] },
+      { text: "", toolCalls: [call("b", "phone_task", { goal: "open Clock, set a 7am alarm" })] },
+      { text: "", toolCalls: [call("c", "set_alarm", { hour: 7, minute: 0, label: "flight" })] },
+      answer,
+    );
+    const out = await ask("I have a flight, make sure an alarm wakes me at 7");
+    expect(dispatched).toEqual(["clock"]);
+    expect(seen[2]!.join(" ")).toContain("could repeat it");
+    expect(seen[3]!.join(" ")).toContain("could repeat it");
+    // The refused repeats weren't steps of the request.
+    expect(out.reply).toBe("Sent the 07:00 alarm request to your Clock app.");
+  });
+
+  it("runs no other change after a phone task with an unknown outcome, and says so", async () => {
+    results.push({ ok: false, summary: "Lost the phone task mid-way.", error: "operator_lost" });
+    replies.push(
+      { text: "", toolCalls: [call("a", "phone_task", { goal: "order my usual on Swiggy" })] },
+      { text: "", toolCalls: [call("b", "device_control", { action: "dnd_on" })] },
+      { text: "Ordered, and Do Not Disturb is on.", toolCalls: [] },
+    );
+    const out = await ask("order my usual on Swiggy and turn on do not disturb");
+    expect(dispatched).toEqual(["phone_task"]);
+    expect(out.reply).toBe("Lost the phone task mid-way. The rest of that request didn't run.");
+  });
+
+  it("doesn't end a chain on the receipt of its first step", async () => {
+    results.push(
+      { ok: true, summary: "Flashlight on." },
+      { ok: true, summary: "Do Not Disturb on." },
+    );
+    replies.push(
+      { text: "", toolCalls: [call("a", "device_control", { action: "flashlight_on" })] },
+      { text: "", toolCalls: [call("b", "device_control", { action: "dnd_on" })] },
+      { text: "Torch and Do Not Disturb are on.", toolCalls: [] },
+    );
+    const out = await ask("turn on the torch and do not disturb");
+    expect(dispatched).toEqual(["device", "device"]);
+    expect(out.reply).toBe("Torch and Do Not Disturb are on.");
   });
 
   it("does not retry an effect with an unknown outcome, but permits a fresh user request", async () => {
@@ -437,6 +580,25 @@ describe("validated and deduplicated execution", () => {
     expect(out.reply).toContain("Not run:");
   });
 
+  it("keeps an honest answer after a refused call, but never a claim", async () => {
+    // Probe 2026-12-03: a model that called a tool it doesn't have, then said so plainly,
+    // was replaced by "Not run: Unknown or unavailable tool. Correct the call using…".
+    const honest = "I can't order food myself, but I can open Swiggy for you.";
+    replies.push(
+      { text: "", toolCalls: [call("x", "order_food", { item: "pizza" })] },
+      { text: "", toolCalls: [call("r", "reply", { text: honest, done: false })] },
+    );
+    expect((await ask("order a pizza")).reply).toBe(honest);
+    expect(dispatched).toEqual([]);
+
+    // Labelled "not done", but the words say it was: the refusal stands.
+    replies.push(
+      { text: "", toolCalls: [call("x", "order_food", { item: "pizza" })] },
+      { text: "", toolCalls: [call("r", "reply", { text: "Your order is placed.", done: false })] },
+    );
+    expect((await ask("order a pizza")).reply).toContain("Not run:");
+  });
+
   it("reviews a simple wrong-tool success against the actual objective", async () => {
     results.push({ ok: true, summary: "Opened Clock." });
     replies.push(
@@ -502,27 +664,44 @@ describe("runTurn — a phone task that acted and failed is not re-run", () => {
 
 describe("runTurn — a successful whole phone task is not handed off again", () => {
   const task = (id: string, goal: string) => ({
-    text: "", toolCalls: [{ id, name: "phone_task", args: { goal } }],
+    text: "",
+    toolCalls: [{ id, name: "phone_task", args: { goal } }],
   });
 
   it("retains the first receipt and refuses a reworded lookup in a later round", async () => {
-    results.push({ ok: true, summary: "IMEI 1: 111111111111111; IMEI 2: 222222222222222.",
-      data: { verificationReceipt: `aura.verify.v1:model:${"a".repeat(64)}` } });
-    replies.push(task("first", "Find the IMEI in Settings"),
+    results.push({
+      ok: true,
+      summary: "IMEI 1: 111111111111111; IMEI 2: 222222222222222.",
+      data: { verificationReceipt: `aura.verify.v1:model:${"a".repeat(64)}` },
+    });
+    replies.push(
+      task("first", "Find the IMEI in Settings"),
       task("second", "Open About phone and read the IMEI number"),
-      { text: "The saved result contains the answer.", toolCalls: [] });
+      { text: "The saved result contains the answer.", toolCalls: [] },
+    );
     const out = await ask("Check my phone's IMEI number");
     expect(dispatched).toEqual(["phone_task"]);
     expect(out.toolResults).toHaveLength(1);
-    expect(seen[2]!.at(-1)).toContain("Not run. The whole phone task already completed");
-    expect(seen[2]!.at(-1)).toContain("Existing result: IMEI 1: 111111111111111; IMEI 2: 222222222222222.");
+    expect(seen[2]!.at(-1)).toContain(
+      "Not run: one phone task per request, and one already completed",
+    );
+    expect(seen[2]!.at(-1)).toContain(
+      "Existing result: IMEI 1: 111111111111111; IMEI 2: 222222222222222.",
+    );
   });
 
   it("also refuses a second handoff in the same batch, but allows a fresh request", async () => {
     const first = task("first", "Find the IMEI");
-    replies.push({ text: "", toolCalls: [...first.toolCalls,
-      ...task("second", "Read the IMEI in About phone").toolCalls] },
-      { text: "Here is the answer.", toolCalls: [] });
+    replies.push(
+      {
+        text: "",
+        toolCalls: [
+          ...first.toolCalls,
+          ...task("second", "Read the IMEI in About phone").toolCalls,
+        ],
+      },
+      { text: "Here is the answer.", toolCalls: [] },
+    );
     await ask("Check my IMEI");
     expect(dispatched).toEqual(["phone_task"]);
     replies.push(task("fresh", "Read my Android version"), { text: "Android 16.", toolCalls: [] });
@@ -581,29 +760,207 @@ describe("runTurn — STOP", () => {
   });
 });
 
+describe("forced function calls (act or reply)", () => {
+  it("forces a call every round and reads a lone reply as the answer", async () => {
+    replies.push({ text: "", toolCalls: [{ id: "r", name: "reply", args: { text: "Tokyo." } }] });
+    const out = await ask("what is the capital of Japan");
+    expect(seenForce).toEqual([true]);
+    expect(seenTools[0]).toContain("reply");
+    expect(dispatched).toEqual([]);
+    expect(out.reply).toBe("Tokyo.");
+  });
+
+  it("takes words back from a forced call (Groq's tool_use_failed text) in that one call", async () => {
+    replies.push({ text: "Tokyo is the capital of Japan.", toolCalls: [] });
+    const out = await ask("what is the capital of Japan");
+    expect(seenForce).toEqual([true]);
+    expect(out.reply).toBe("Tokyo is the capital of Japan.");
+  });
+
+  it("never shows a reply written alongside an action; the receipt answers", async () => {
+    results.push({ ok: true, summary: "Flashlight off.", status: "succeeded" } as ToolResult);
+    replies.push({
+      text: "",
+      toolCalls: [
+        { id: "r", name: "reply", args: { text: "Done, the torch is off." } },
+        { id: "d", name: "device_control", args: { action: "flashlight_off" } },
+      ],
+    });
+    const out = await ask("turn the torch off please, it's too bright");
+    expect(dispatched).toEqual(["device"]);
+    expect(out.reply).toBe("Flashlight off.");
+  });
+
+  it("answers the early reply too, so every call has its response", async () => {
+    results.push({ ok: true, summary: "Timer started." });
+    replies.push(
+      {
+        text: "",
+        toolCalls: [
+          { id: "t", name: "set_timer", args: { seconds: 300 } },
+          { id: "r", name: "reply", args: { text: "Started!" } },
+        ],
+      },
+      { text: "", toolCalls: [{ id: "r2", name: "reply", args: { text: "Timer's running." } }] },
+    );
+    const out = await ask("Set a timer for five minutes and then turn on do not disturb");
+    expect(seen[1]!.slice(-2)).toEqual([
+      expect.stringContaining("Timer started."),
+      expect.stringContaining("Not shown to the user"),
+    ]);
+    expect(out.reply).not.toContain("Started!");
+  });
+
+  it("asks once more unforced when every model answered the forced call badly", async () => {
+    const { ExhaustedError } = await import("./ask");
+    const malformed = new ProviderError("Gemini returned no answer", { status: 400 });
+    ladderError = new ExhaustedError("I've used up the free quota.", malformed);
+    replies.push({ text: "Hello.", toolCalls: [] });
+    const out = await ask("hi there");
+    expect(seenForce).toEqual([true, undefined]);
+    expect(out.reply).toBe("Hello.");
+  });
+
+  it("doesn't retry a ladder that ran out of quota", async () => {
+    const { ExhaustedError } = await import("./ask");
+    const limited = new ProviderError("rate limited", { status: 429 });
+    ladderError = new ExhaustedError("I've used up the free quota.", limited);
+    await expect(ask("hi there")).rejects.toThrow("free quota");
+    expect(seenForce).toEqual([true]);
+  });
+});
+
 describe("workflow handover and completion", () => {
   it.each([
     { ok: true, summary: "Timer started.", status: "succeeded" },
     { ok: false, summary: "Permission denied.", error: "approval_denied", status: "blocked" },
     { ok: false, summary: "Timer could not be started.", status: "failed" },
-  ])("reviews a single successful tool against the objective ($status)", async (receipt) => {
-    results.push(receipt);
-    replies.push(
-      { text: "", toolCalls: [{ id: "t", name: "set_timer", args: { seconds: 300 } }] },
-      { text: "Timer started.", toolCalls: [] },
-    );
-    const verifyCompletion = vi.fn(async () => ({
-      status: "succeeded" as const,
-      completed: ["Timer requested"],
-      remaining: [],
-    }));
-    const out = await runTurn([{ role: "user", content: "Set a timer for five minutes" }], full, {
+  ])(
+    "ends a single one-step action on its own receipt, with no review ($status)",
+    async (receipt) => {
+      results.push(receipt);
+      replies.push(
+        { text: "", toolCalls: [{ id: "t", name: "set_timer", args: { seconds: 300 } }] },
+        { text: "Timer started.", toolCalls: [] },
+      );
+      const verifyCompletion = vi.fn(async () => ({
+        status: "succeeded" as const,
+        completed: ["Timer requested"],
+        remaining: [],
+      }));
+      const out = await runTurn([{ role: "user", content: "Set a timer for five minutes" }], full, {
+        ...deps,
+        verifyCompletion,
+      });
+      // Verified success: the receipt is the answer (one model call). Failures were never reviewed.
+      expect(verifyCompletion).not.toHaveBeenCalled();
+      expect(seen).toHaveLength(receipt.ok ? 1 : 2);
+      expect(out.status).toBe(receipt.status);
+      expect(out.reply).toBe(receipt.summary);
+    },
+  );
+
+  it("sends a message the model understood, in one model call, words untouched", async () => {
+    // No grammar for "message X saying Y": the model reads the request, the tool sends.
+    const sent: unknown[] = [];
+    dispatchHook = async (spec) => {
+      sent.push(spec);
+      return { ok: true, summary: "Message sent to Mom on WhatsApp." };
+    };
+    const text = "I'm not coming home tonight, don't wait up";
+    replies.push({
+      text: "",
+      toolCalls: [{ id: "m", name: "send_message", args: { to: "Mom", text } }],
+    });
+    const verifyCompletion = vi.fn();
+    const out = await runTurn([{ role: "user", content: `Text mom saying ${text}` }], full, {
       ...deps,
       verifyCompletion,
     });
-    expect(verifyCompletion).toHaveBeenCalledTimes(receipt.ok ? 1 : 0);
-    expect(out.status).toBe(receipt.status);
-    expect(out.reply).toBe(receipt.summary);
+    expect(sent).toEqual([{ type: "message", to: "Mom", text, app: "whatsapp" }]);
+    expect(seen).toHaveLength(1);
+    expect(verifyCompletion).not.toHaveBeenCalled();
+    expect(out.reply).toBe("Message sent to Mom on WhatsApp.");
+  });
+
+  it("reviews a single action the request didn't name (live: asked DND, torch went off)", async () => {
+    results.push({ ok: true, summary: "Flashlight off." });
+    replies.push(
+      {
+        text: "",
+        toolCalls: [{ id: "d", name: "device_control", args: { action: "flashlight_off" } }],
+      },
+      { text: "Done.", toolCalls: [] },
+    );
+    const verifyCompletion = vi.fn(async () => ({
+      status: "partial" as const,
+      completed: ["Flashlight off."],
+      remaining: ["turn do not disturb off"],
+    }));
+    const out = await runTurn(
+      [{ role: "user", content: "please turn do not disturb off again" }],
+      full,
+      {
+        ...deps,
+        verifyCompletion,
+      },
+    );
+    expect(verifyCompletion).toHaveBeenCalledOnce();
+    expect(out.status).toBe("partial");
+    expect(out.reply).toContain("Still unconfirmed: turn do not disturb off");
+  });
+
+  it("never ends on an earlier round's receipt when this round's call was rejected", async () => {
+    results.push({ ok: true, summary: "Flashlight off.", status: "succeeded" } as ToolResult);
+    replies.push(
+      {
+        text: "",
+        toolCalls: [{ id: "a", name: "device_control", args: { action: "flashlight_off" } }],
+      },
+      // Rejected (unknown action), so nothing reaches toolResults this round.
+      {
+        text: "",
+        toolCalls: [{ id: "b", name: "device_control", args: { action: "dnd_off", bogus: 1 } }],
+      },
+      { text: "Done.", toolCalls: [] },
+    );
+    const verifyCompletion = vi.fn(async () => ({
+      status: "partial" as const,
+      completed: ["Flashlight off."],
+      remaining: ["turn do not disturb off"],
+    }));
+    const out = await runTurn(
+      [{ role: "user", content: "please turn do not disturb off again" }],
+      full,
+      {
+        ...deps,
+        verifyCompletion,
+      },
+    );
+    expect(dispatched).toEqual(["device"]);
+    expect(verifyCompletion).toHaveBeenCalledOnce();
+    expect(out.reply).not.toBe("Flashlight off.");
+  });
+
+  it("still reviews a compound request that one action only partly covered", async () => {
+    results.push({ ok: true, summary: "Timer started." });
+    replies.push(
+      { text: "", toolCalls: [{ id: "t", name: "set_timer", args: { seconds: 300 } }] },
+      { text: "Timer started and Do Not Disturb is on.", toolCalls: [] },
+    );
+    const verifyCompletion = vi.fn(async () => ({
+      status: "partial" as const,
+      completed: ["Timer started"],
+      remaining: ["Turn on Do Not Disturb"],
+    }));
+    const out = await runTurn(
+      [{ role: "user", content: "Set a timer for five minutes and then turn on do not disturb" }],
+      full,
+      { ...deps, verifyCompletion },
+    );
+    expect(verifyCompletion).toHaveBeenCalledOnce();
+    expect(out.status).toBe("partial");
+    expect(out.reply).toContain("Still unconfirmed");
   });
 
   it("reviews a multi-tool turn even when the wording looked simple", async () => {
@@ -649,7 +1006,12 @@ describe("workflow handover and completion", () => {
       full,
       { ...deps, verifyCompletion },
     );
-    expect(verifyCompletion).toHaveBeenCalledWith(expect.any(String), expect.any(Array), answer, expect.any(Function));
+    expect(verifyCompletion).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(Array),
+      answer,
+      expect.any(Function),
+    );
     expect(out.reply).toContain(answer);
     expect(out.reply).not.toContain("Raw page text");
     expect(out.status).toBe("unverified");
@@ -718,15 +1080,29 @@ describe("runTurn — said it did it but didn't", () => {
     const objective = "Open Settings and freshly read both IMEI numbers from the phone screen";
     const journal = new WorkflowJournal();
     replies.push(
-      { text: "Access is confirmed. Here are both IMEI numbers read live from the screen.", toolCalls: [] },
-      { text: "", toolCalls: [{ id: "fresh-imei", name: "phone_task", args: { goal: objective } }] },
+      {
+        text: "Access is confirmed. Here are both IMEI numbers read live from the screen.",
+        toolCalls: [],
+      },
+      {
+        text: "",
+        toolCalls: [{ id: "fresh-imei", name: "phone_task", args: { goal: objective } }],
+      },
       { text: "Here is the verified phone result.", toolCalls: [] },
     );
-    const out = await runTurn([
-      { role: "user", content: objective },
-      { role: "assistant", content: "Not run. Call request_tool_access, then enable JARVIS in Accessibility settings." },
-      { role: "user", content: "Done" },
-    ], full, { ...deps, journal });
+    const out = await runTurn(
+      [
+        { role: "user", content: objective },
+        {
+          role: "assistant",
+          content:
+            "Not run. Call request_tool_access, then enable JARVIS in Accessibility settings.",
+        },
+        { role: "user", content: "Done" },
+      ],
+      full,
+      { ...deps, journal },
+    );
     expect(dispatched).toEqual(["phone_task"]);
     expect(seen[1].at(-1)).toContain("called no tool");
     expect(out.reply).not.toContain("Access is confirmed");
@@ -736,11 +1112,15 @@ describe("runTurn — said it did it but didn't", () => {
 
   it("keeps an acknowledgment of completed work from forcing another phone read", async () => {
     replies.push({ text: "You're welcome.", toolCalls: [] });
-    const out = await runTurn([
-      { role: "user", content: "Read my IMEI" },
-      { role: "assistant", content: "Both IMEI numbers were read and reported." },
-      { role: "user", content: "Done" },
-    ], full, deps);
+    const out = await runTurn(
+      [
+        { role: "user", content: "Read my IMEI" },
+        { role: "assistant", content: "Both IMEI numbers were read and reported." },
+        { role: "user", content: "Done" },
+      ],
+      full,
+      deps,
+    );
     expect(dispatched).toEqual([]);
     expect(out.reply).toBe("You're welcome.");
   });
@@ -769,6 +1149,47 @@ describe("runTurn — said it did it but didn't", () => {
     expect(seen[1]!.at(-1)).toMatch(/called no tool/);
   });
 
+  it("rechecks a reply that copies an earlier failure instead of trying", async () => {
+    // Live 2026-11-29: the torch had just come on; "switch off" got the old failure text.
+    results.push({ ok: true, summary: "Flashlight off.", status: "succeeded" } as ToolResult);
+    replies.push(
+      {
+        text: "I couldn't finish all of that, sir. Here's what I did get: Flashlight on. Still unconfirmed: switch off the torch",
+        toolCalls: [],
+      },
+      {
+        text: "",
+        toolCalls: [{ id: "f", name: "device_control", args: { action: "flashlight_off" } }],
+      },
+    );
+    // History as conversation.ts replays it: the earlier "Flashlight on." came from a call.
+    const history: ChatMessage[] = [
+      { role: "user", content: "please switch on the torch for me" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "h0", name: "device_control", args: { action: "flashlight_on" } }],
+      },
+      {
+        role: "tool",
+        toolCallId: "h0",
+        toolName: "device_control",
+        content: JSON.stringify({ ok: true, summary: "Flashlight on." }),
+      },
+      { role: "assistant", content: "Flashlight on." },
+    ];
+    const out = await runTurn(
+      [...history, { role: "user", content: "please switch off the torch for me" }],
+      full,
+      deps,
+    );
+    expect(dispatched).toEqual(["device"]);
+    expect(seen[1]!.at(-1)).toMatch(/nothing was tried/);
+    // The recheck round made no call, so the one action still ends the turn on its receipt.
+    expect(seen).toHaveLength(2);
+    expect(out.reply).toBe("Flashlight off.");
+  });
+
   it("checks only once", async () => {
     replies.push(
       { text: "I've opened it.", toolCalls: [] },
@@ -777,6 +1198,71 @@ describe("runTurn — said it did it but didn't", () => {
     const out = await ask("open settings");
     expect(seen).toHaveLength(2);
     expect(out.reply).toMatch(/couldn't confirm/);
+  });
+
+  it("takes the model's own done label for a reply, whatever its wording (live 2026-11-29)", async () => {
+    // "I need the torch off now" → "Torch is off." with nothing run; no action verb in the
+    // request, so the word check never saw it. The label doesn't depend on wording.
+    results.push({ ok: true, summary: "Flashlight off.", status: "succeeded" } as ToolResult);
+    replies.push(
+      {
+        text: "",
+        toolCalls: [{ id: "r", name: "reply", args: { text: "Torch is off.", done: true } }],
+      },
+      {
+        text: "",
+        toolCalls: [{ id: "d", name: "device_control", args: { action: "flashlight_off" } }],
+      },
+    );
+    const out = await ask("I need the torch off now");
+    expect(seen[1]!.at(-1)).toMatch(/called no tool/);
+    expect(dispatched).toEqual(["device"]);
+    expect(out.reply).toBe("Flashlight off.");
+  });
+
+  it("lets a labelled plain answer through untouched", async () => {
+    replies.push({
+      text: "",
+      toolCalls: [
+        { id: "r", name: "reply", args: { text: "Swipe down and tap Flashlight.", done: false } },
+      ],
+    });
+    const out = await ask("how do I turn on the torch myself?");
+    expect(seen).toHaveLength(1);
+    expect(out.reply).toBe("Swipe down and tap Flashlight.");
+  });
+
+  it("finds an earlier tool result repeated in a reply, from the results themselves", () => {
+    const history: ChatMessage[] = [
+      { role: "user", content: "please switch on the torch for me" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "h0", name: "device_control", args: { action: "flashlight_on" } }],
+      },
+      {
+        role: "tool",
+        toolCallId: "h0",
+        toolName: "device_control",
+        content: JSON.stringify({ ok: true, summary: "Flashlight on." }),
+      },
+      { role: "assistant", content: "Flashlight on." },
+    ];
+    const past = pastResults([...history, { role: "user", content: "torch off" }]);
+    expect(past).toEqual(["Flashlight on."]);
+    expect(restatesPastResult("Flashlight on.", past, false)).toBe(true);
+    expect(
+      restatesPastResult("I couldn't finish. Here's what I did get: Flashlight on.", past, false),
+    ).toBe(true);
+    expect(restatesPastResult("Flashlight on.", past, true)).toBe(false);
+    expect(restatesPastResult("I can't read the torch's state.", past, false)).toBe(false);
+    // This turn's own results come after the request and don't count as earlier ones.
+    expect(
+      pastResults([
+        { role: "user", content: "x" },
+        { role: "tool", content: '{"summary":"Flashlight on."}' },
+      ]),
+    ).toEqual([]);
   });
 
   it("leaves questions and genuine tool-backed replies alone", () => {
@@ -851,18 +1337,88 @@ describe("runTurn — out of tool rounds", () => {
       text: "It starts at 17:00 UTC.",
       toolCalls: [],
     });
-    const out = await runTurn([{ role: "user", content: "read my screen and search up what time it starts" }], full, { ...deps, maxToolRounds: 3 });
+    const out = await runTurn(
+      [{ role: "user", content: "read my screen and search up what time it starts" }],
+      full,
+      { ...deps, maxToolRounds: 3 },
+    );
     expect(out.reply).toBe("It starts at 17:00 UTC.");
     expect(seen.at(-1)!.at(-1)).toMatch(/used every tool call/);
   });
 
   it("falls back to the tools' own words when the model still wants to act", async () => {
     replies.push(call("a"), call("b"), call("c"), call("d"));
-    const out = await runTurn([{ role: "user", content: "read my screen and search up what time it starts" }], full, { ...deps, maxToolRounds: 3 });
+    const out = await runTurn(
+      [{ role: "user", content: "read my screen and search up what time it starts" }],
+      full,
+      { ...deps, maxToolRounds: 3 },
+    );
     expect(out.reply).toMatch(
       /^I couldn't finish all of that, sir\. Here's what I did get: Found it: 55\.2 GB used\./,
     );
     expect(dispatched).toHaveLength(3); // the fourth call was never run
+  });
+
+  const step = (id: string, name: string, args: Record<string, unknown>) => ({
+    text: "",
+    toolCalls: [{ id, name, args }],
+  });
+  const timerSent: ToolResult = {
+    ok: true,
+    summary: "Sent the 5 minute timer request to your Clock app.",
+    verification: { status: "unverified", method: "android_clock_intent_accepted" },
+  };
+
+  it("keeps going after an unconfirmed step while the chain progresses", async () => {
+    // The timer used to stop the budget growing, so "play lofi" never ran (2026-12-04).
+    results.push(
+      { ok: true, summary: "Do Not Disturb on." },
+      { ok: true, summary: "Flashlight on." },
+      { ok: true, summary: "Volume at 30%." },
+      timerSent,
+      { ok: true, summary: "Playing lofi." },
+    );
+    replies.push(
+      step("a", "device_control", { action: "dnd_on" }),
+      step("b", "device_control", { action: "flashlight_on" }),
+      step("c", "set_volume", { level: 30 }),
+      step("d", "set_timer", { seconds: 300 }),
+      step("e", "play_media", { query: "lofi" }),
+      { text: "All done.", toolCalls: [] },
+    );
+    const out = await ask("dnd on, torch on, volume to 30, a 5 minute timer and play lofi");
+    expect(dispatched).toEqual(["device", "device", "set_volume", "clock", "play_media"]);
+    expect(out.reply).toBe(
+      "Here's where that stands, sir: Do Not Disturb on. — Flashlight on. — Volume at 30%. — (unconfirmed) Sent the 5 minute timer request to your Clock app. — Playing lofi.",
+    );
+    expect(out.status).toBe("unverified");
+  });
+
+  it("says what didn't run when a chain runs out of rounds", async () => {
+    results.push(
+      { ok: true, summary: "Do Not Disturb on." },
+      { ok: true, summary: "Flashlight on." },
+      { ok: true, summary: "Volume at 30%." },
+      timerSent,
+      { ok: true, summary: "Playing lofi." },
+      { ok: true, summary: "Brightness 40%." },
+    );
+    replies.push(
+      step("a", "device_control", { action: "dnd_on" }),
+      step("b", "device_control", { action: "flashlight_on" }),
+      step("c", "set_volume", { level: 30 }),
+      step("d", "set_timer", { seconds: 300 }),
+      step("e", "play_media", { query: "lofi" }),
+      step("f", "device_control", { action: "brightness", value: 40 }),
+      // Six rounds is the most a turn gets: the lock is still to do.
+      step("g", "device_control", { action: "lock_screen" }),
+    );
+    const out = await ask(
+      "dnd on, torch on, volume to 30, a 5 minute timer, play lofi, brightness 40 and lock the phone",
+    );
+    expect(dispatched).toHaveLength(6);
+    expect(out.reply).toMatch(/^I couldn't finish all of that, sir\. Here's what I did get: /);
+    expect(out.reply).toContain("Brightness 40%.");
   });
 });
 
@@ -956,7 +1512,7 @@ describe("runTurn — load_tools", () => {
       undefined,
       full,
     );
-    expect(seenTools[0]).toEqual(["open_application", "load_tools"]);
+    expect(seenTools[0]).toEqual(["reply", "open_application", "load_tools"]);
     expect(seenTools[1]).toContain("manage_schedule");
     expect(dispatched).toHaveLength(2); // load_tools itself runs nothing
     expect(out.toolResults).toHaveLength(2);
@@ -998,5 +1554,233 @@ describe("runTurn — a turn limited to some tools (a command from the PC)", () 
     expect(dispatched).toEqual(["clock"]);
     expect(out.toolResults).toHaveLength(1);
     expect(seen[1]!.some((c) => /Not run: that tool isn't available/.test(c))).toBe(true);
+  });
+
+  it("says the step it couldn't offer didn't run, whatever the model says", async () => {
+    const scoped = { config: {}, onlyTools: new Set(["set_alarm"]) } as unknown as DispatchDeps;
+    results.push({
+      ok: true,
+      summary: "Sent the 07:00 alarm request to your Clock app.",
+      verification: { status: "unverified", method: "android_clock_intent_accepted" },
+    });
+    replies.push(
+      {
+        text: "",
+        toolCalls: [
+          { id: "c1", name: "set_alarm", args: { hour: 7, minute: 0 } },
+          { id: "c2", name: "send_message", args: { to: "Mom", text: "hi" } },
+        ],
+      },
+      { text: "Alarm set and Mom texted.", toolCalls: [] },
+    );
+    const out = await runTurn([{ role: "user", content: "alarm at 7 and text mom" }], full, scoped);
+    expect(dispatched).toEqual(["clock"]);
+    expect(out.reply).toBe(
+      "Sent the 07:00 alarm request to your Clock app. The rest of that request didn't run.",
+    );
+  });
+});
+
+describe("STOP during a model call", () => {
+  it("cancels the call in flight and ends the turn as stopped, running nothing", async () => {
+    const stop = new AbortController();
+    onReply = () => stop.abort();
+    replies.push({
+      text: "",
+      toolCalls: [{ id: "v", name: "set_volume", args: { level: 40 } }],
+    });
+    const journal = new WorkflowJournal();
+    const out = await runTurn([{ role: "user", content: "Integrate 1/x^9" }], full, {
+      ...deps,
+      journal,
+      signal: stop.signal,
+      shouldStopPhoneTask: () => stop.signal.aborted,
+    });
+    onReply = undefined;
+    expect(out.reply).toBe("Stopped.");
+    expect(dispatched).toEqual([]);
+    expect(journal.list()[0].state).toBe("suspended");
+  });
+
+  it("still reports a failed call that nobody stopped", async () => {
+    onReply = () => {
+      throw new Error("provider down");
+    };
+    await expect(ask("What's the time?")).rejects.toThrow("provider down");
+    onReply = undefined;
+  });
+});
+
+describe("runTurn — several commands in one request", () => {
+  const step = (id: string, name: string, args: Record<string, unknown>) => ({
+    text: "",
+    toolCalls: [{ id, name, args }],
+  });
+  const alarmSent: ToolResult = {
+    ok: true,
+    summary: "Sent the 06:00 alarm request to your Clock app.",
+    verification: { status: "unverified", method: "android_clock_intent_accepted" },
+  };
+  const done = { text: "All done, sir.", toolCalls: [] };
+
+  it("runs a relative step as often as it was asked", async () => {
+    // "Already completed once", then "caught myself repeating" (2026-12-04).
+    results.push(
+      { ok: true, summary: "Sent 'next track' to the media player." },
+      { ok: true, summary: "Sent 'next track' to the media player." },
+      { ok: true, summary: "Sent 'next track' to the media player." },
+    );
+    replies.push(
+      step("a", "device_control", { action: "media_next" }),
+      step("b", "device_control", { action: "media_next" }),
+      step("c", "device_control", { action: "media_next" }),
+      done,
+    );
+    const out = await ask("skip three songs");
+    expect(dispatched).toEqual(["device", "device", "device"]);
+    expect(out.reply).not.toContain("repeating");
+  });
+
+  it("still won't repeat a relative step whose outcome is unknown", async () => {
+    results.push({ ok: false, summary: "Native response lost.", error: "plugin_error" });
+    replies.push(
+      {
+        text: "",
+        toolCalls: [
+          { id: "a", name: "device_control", args: { action: "volume_up" } },
+          { id: "b", name: "device_control", args: { action: "volume_up" } },
+        ],
+      },
+      done,
+    );
+    await ask("volume up twice");
+    expect(dispatched).toEqual(["device"]);
+  });
+
+  it("runs a phone task after an unconfirmed alarm when it's another step", async () => {
+    // Bluetooth was refused as a possible repeat of the alarm (2026-12-04).
+    results.push(alarmSent, {
+      ok: true,
+      summary: "Bluetooth is on.",
+      data: { verificationReceipt: `aura.verify.v1:model:${"b".repeat(64)}` },
+    });
+    replies.push(
+      step("a", "set_alarm", { hour: 6, minute: 0 }),
+      step("b", "phone_task", { goal: "Turn on Bluetooth" }),
+      done,
+    );
+    const out = await ask("set an alarm for 6am and turn on bluetooth");
+    expect(dispatched).toEqual(["clock", "phone_task"]);
+    expect(out.reply).toBe(
+      "Here's where that stands, sir: (unconfirmed) Sent the 06:00 alarm request to your Clock app. — Bluetooth is on.",
+    );
+  });
+
+  it("says a second phone task in a chain didn't run", async () => {
+    results.push({
+      ok: true,
+      summary: "Wi-Fi is on.",
+      data: { verificationReceipt: `aura.verify.v1:model:${"a".repeat(64)}` },
+    });
+    replies.push(
+      step("a", "phone_task", { goal: "Turn on Wi-Fi" }),
+      step("b", "phone_task", { goal: "Turn on Bluetooth" }),
+      { text: "Wi-Fi and Bluetooth are on.", toolCalls: [] },
+    );
+    const out = await ask("turn on wifi and bluetooth");
+    expect(dispatched).toEqual(["phone_task"]);
+    expect(out.reply).toBe(
+      "I couldn't finish all of that, sir. Here's what I did get: Wi-Fi is on.",
+    );
+    expect(out.status).not.toBe("succeeded");
+  });
+
+  it("reviews one unconfirmed step when the request asked for more", async () => {
+    // The timer ran, the reply claimed DND too, and nothing said DND never ran (2026-12-04).
+    results.push({ ...alarmSent, summary: "Sent the 10 minute timer request to your Clock app." });
+    replies.push(step("a", "set_timer", { seconds: 600 }), {
+      text: "Timer set and Do Not Disturb is on.",
+      toolCalls: [],
+    });
+    const verifyCompletion = vi.fn(async () => ({
+      status: "partial" as const,
+      completed: ["10 minute timer"],
+      remaining: ["Turn on Do Not Disturb"],
+    }));
+    const out = await runTurn(
+      [{ role: "user", content: "set a timer for 10 minutes and turn on do not disturb" }],
+      full,
+      { ...deps, verifyCompletion },
+    );
+    expect(verifyCompletion).toHaveBeenCalledOnce();
+    expect(out.reply).toBe(
+      "I couldn't finish all of that, sir. Here's what I did get: (unconfirmed) Sent the 10 minute timer request to your Clock app. Still unconfirmed: Turn on Do Not Disturb",
+    );
+  });
+
+  it("says where things stand when the review can't answer", async () => {
+    // A reviewer outage turned three steps that all worked into "couldn't finish" (2026-12-04).
+    results.push(
+      { ok: true, summary: "Do Not Disturb on." },
+      { ok: true, summary: "Flashlight on." },
+    );
+    replies.push(
+      {
+        text: "",
+        toolCalls: [
+          { id: "a", name: "device_control", args: { action: "dnd_on" } },
+          { id: "b", name: "device_control", args: { action: "flashlight_on" } },
+        ],
+      },
+      done,
+    );
+    const out = await runTurn([{ role: "user", content: "turn on dnd and the torch" }], full, {
+      ...deps,
+      verifyCompletion: async () => NOT_REVIEWED,
+    });
+    expect(out.reply).toBe("Here's where that stands, sir: Do Not Disturb on. — Flashlight on.");
+    expect(out.status).toBe("unverified");
+  });
+
+  it("doesn't let one failed step cost the steps after it", async () => {
+    results.push(
+      { ok: true, summary: "Flashlight on." },
+      { ok: true, summary: "Volume at 30%." },
+      { ok: false, summary: "Android refused Do Not Disturb.", error: "denied" },
+      { ok: true, summary: "Playing lofi." },
+    );
+    replies.push(
+      step("a", "device_control", { action: "flashlight_on" }),
+      step("b", "set_volume", { level: 30 }),
+      step("c", "device_control", { action: "dnd_on" }),
+      step("d", "play_media", { query: "lofi" }),
+      done,
+    );
+    await ask("torch on, volume to 30, dnd on and play lofi");
+    expect(dispatched).toEqual(["device", "set_volume", "device", "play_media"]);
+  });
+
+  it("doesn't count more than one round spent loading tools", async () => {
+    results.push(
+      { ok: true, summary: "Do Not Disturb on." },
+      { ok: true, summary: "Top stories: …" },
+      { ok: true, summary: "Timer cancelled." },
+    );
+    replies.push(
+      step("a", "device_control", { action: "dnd_on" }),
+      step("l1", "load_tools", { groups: "system" }),
+      step("b", "get_news", {}),
+      step("l2", "load_tools", { groups: "planner" }),
+      step("c", "manage_clock", { action: "dismiss_timer" }),
+      done,
+    );
+    await runTurn(
+      [{ role: "user", content: "turn on dnd, read me the top stories and kill the timer" }],
+      turnPalette(full, new Set()),
+      deps,
+      undefined,
+      full,
+    );
+    expect(dispatched).toHaveLength(3);
   });
 });

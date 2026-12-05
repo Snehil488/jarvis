@@ -14,6 +14,7 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -86,7 +87,11 @@ object NativeOperator {
     private const val LAUNCH_QUIET_MAX_MS = 1_200L
     private val ACTIVE_STATES = setOf("planning", "policy_check", "executing", "verifying")
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e ->
+            Log.e(TAG, "operator coroutine failed", e)
+        },
+    )
     private val runs = ConcurrentHashMap<String, Run>()
 
     fun isRunning(): Boolean = runs.values.any { it.outcome == null }
@@ -146,9 +151,13 @@ object NativeOperator {
         stayInApp: Boolean = false,
         skipAllApprovals: Boolean = false,
     ): String? {
-        if (isRunning()) return "Another phone task is already running."
-        val run = Run(taskId)
-        runs[taskId] = run
+        // Checked and claimed under one lock: two operator_start calls close together
+        // (IO threads) would otherwise both pass and run two loops on one screen.
+        synchronized(this) {
+            if (isRunning()) return "Another phone task is already running."
+            runs[taskId] = Run(taskId)
+        }
+        val run = runs.getValue(taskId)
         // Keep the registry small: finished runs only matter until the WebView reads them.
         runs.keys.filter { it != taskId && runs[it]?.outcome != null }.drop(4).forEach(runs::remove)
         val app = context.applicationContext
@@ -192,7 +201,13 @@ object NativeOperator {
             } catch (e: Exception) {
                 OperatorOutcome(false, "The phone task stopped unexpectedly: ${e.message}", "phone_task_crashed")
             }
-            val final = commitTerminal(app, dao, taskId, outcome)
+            // A journal write that throws must still end the run: with no outcome,
+            // isRunning() stays true and every later phone task is refused.
+            val final = try {
+                commitTerminal(app, dao, taskId, outcome)
+            } catch (e: Exception) {
+                OperatorOutcome(false, "The phone task ended, but its result couldn't be saved: ${e.message}", "journal_failed")
+            }
             Log.i(TAG, "task $taskId finished ok=${final.ok} error=${final.error}: ${final.summary}")
             // The WebView that would normally hide the STOP overlay may be paused
             // right now; don't leave it floating over the app the task just drove.
@@ -505,6 +520,8 @@ object NativeOperator {
              *  steps carrying a screenshot 3.5–8s (measured 2026-09-25). */
             private const val HEDGE_TEXT_MS = 5_000L
             private const val HEDGE_IMAGE_MS = 10_000L
+            /** How often a model call in flight checks STOP (the overlay polls at 250 ms too). */
+            private const val STOP_POLL_MS = 250L
             private const val NO_IMAGE_NOTE = "\n\n(NOTE: the screenshot could NOT be sent on this route — work " +
                 "from the element list only, ignore any mention of an attached screenshot, and don't use tap_point.)"
         }
@@ -570,6 +587,9 @@ object NativeOperator {
                         last = "${r.provider}/${r.model} ${if (e.status == 0) "unreachable" else e.status}"
                     }
                     val outcomes = hedged(ready, system, user, images, timeoutMs, estTokens)
+                    // STOP cut the request off (hedged's watcher): no command, and the
+                    // dropped connection says nothing about the route, so nothing is benched.
+                    if (shouldStop()) return@withContext ""
                     outcomes.firstNotNullOfOrNull { it.second.getOrNull() }?.let { answer ->
                         // A route that failed before the answer arrived still failed.
                         outcomes.forEach { (i, o) ->
@@ -609,6 +629,37 @@ object NativeOperator {
             estTokens: Int,
         ): List<Pair<Int, Result<String>>> {
             val callA = Call()
+            val callB = Call()
+            // STOP cuts the request(s) in flight off instead of waiting them out: a step's
+            // call can take up to its 90s ceiling, and STOP used to wait for it. Disconnecting
+            // makes the read throw; next() then sees STOP and returns no command.
+            val stopWatch = hedgeScope.launch {
+                while (true) {
+                    delay(STOP_POLL_MS)
+                    // A failed journal read must not crash the process from this child.
+                    if (runCatching { shouldStop() }.getOrDefault(false)) {
+                        callA.conn?.disconnect()
+                        callB.conn?.disconnect()
+                    }
+                }
+            }
+            try {
+                return hedgedRace(first, callA, callB, system, user, images, timeoutMs, estTokens)
+            } finally {
+                stopWatch.cancel()
+            }
+        }
+
+        private suspend fun hedgedRace(
+            first: Int,
+            callA: Call,
+            callB: Call,
+            system: String,
+            user: String,
+            images: List<String>,
+            timeoutMs: Long,
+            estTokens: Int,
+        ): List<Pair<Int, Result<String>>> {
             val a = hedgeScope.async { runCatching { post(first, routes[first], system, user, images, timeoutMs, callA) } }
             val delayMs = if (images.isEmpty()) HEDGE_TEXT_MS else HEDGE_IMAGE_MS
             // Optional work on a shortened clock is never worth a second request.
@@ -618,7 +669,6 @@ object NativeOperator {
                 .let { ready -> ready.firstOrNull { routes[it].model != routes[first].model } ?: ready.firstOrNull() }
                 ?: return listOf(first to a.await())
             Log.i(TAG, "${routes[first].provider}/${routes[first].model} slow (>${delayMs}ms) — also asking ${routes[alt].provider}/${routes[alt].model}")
-            val callB = Call()
             val b = hedgeScope.async { runCatching { post(alt, routes[alt], system, user, images, timeoutMs, callB) } }
             val done = select<Pair<Int, Result<String>>> {
                 a.onAwait { first to it }
@@ -820,38 +870,12 @@ internal object LauncherApps {
     }
 }
 
-/** The single launchable app whose label the goal names as a whole word ("open Spotify
- *  and…"), or null when none or two different apps are named. The longest label wins
- *  when one contains another ("YouTube Music" over "YouTube"). JARVIS itself never counts. */
+/** The launchable app the goal's FIRST part names ("open Spotify and…"), or null when that part
+ *  names none, or several without saying which to open — the matching is OperatorCore's
+ *  [appToOpenFirst], unit-tested on the JVM. JARVIS itself never counts. */
 internal fun appNamedInGoal(context: Context, goal: String): String? {
-    // "on my phone, check Settings…" names the DEVICE, not Samsung's Phone app — counted as
-    // an app, it made two matches and cost the task its no-model-call open (2026-09-26).
-    val said = goal.replace(Regex("(?i)\\b(my|the|this|your)\\s+(phone|device|mobile)\\b"), " ")
-    val labels = LauncherApps.all(context)
-        .filter { it.packageName != context.packageName }
-        .map { it.label }
-        .filter { it.length >= 3 }
-        .distinct()
-    fun saysWord(w: String) = Regex("(?<![\\p{L}\\p{N}])${Regex.escape(w)}(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE).containsMatchIn(said)
-    // People say "Chrome" for an app labelled "Chrome Beta" (this phone's): a label's first word
-    // names it too when that word starts no other label and isn't a label itself ("Google" does
-    // neither — it starts several).
-    val firstWords = labels.groupBy { it.substringBefore(' ').lowercase() }
-    val named = labels.filter { l ->
-        saysWord(l) || (l.contains(' ') && l.substringBefore(' ').let { w ->
-            w.length >= 4 && firstWords[w.lowercase()]?.size == 1 &&
-                labels.none { it.equals(w, ignoreCase = true) } && saysWord(w)
-        })
-    }
-    val outermost = named.filter { a -> named.none { b -> b != a && b.contains(a, ignoreCase = true) } }
-    // "open Chrome and search Google for …": the app after the opening verb is the one to open,
-    // not every app-shaped word (the Google app was opened instead, live).
-    val opened = outermost.filter { l ->
-        val spoken = if (saysWord(l)) l else l.substringBefore(' ')
-        Regex("(?i)\\b(open|launch|start|go to|in|on|using)\\s+(the\\s+)?${Regex.escape(spoken)}(?![\\p{L}\\p{N}])").containsMatchIn(said)
-    }
-    Log.i("JarvisOperator", "apps named in the goal: $outermost${if (opened.isNotEmpty()) " (opened: $opened)" else ""}")
-    return opened.singleOrNull() ?: outermost.singleOrNull()
+    val labels = LauncherApps.all(context).filter { it.packageName != context.packageName }.map { it.label }
+    return appToOpenFirst(goal, labels).also { Log.i("JarvisOperator", "app the goal's first part names: $it") }
 }
 
 /** Resolve a user-facing app name (or package) to its launcher activity and start it.
@@ -863,7 +887,8 @@ internal fun launchApp(context: Context, name: String, fresh: Boolean = false): 
     val target = name.trim().lowercase()
     if (target.isEmpty()) return false
     fun find(apps: List<LauncherApps.App>) =
-        apps.firstOrNull { it.label.lowercase().contains(target) }
+        apps.firstOrNull { it.label.lowercase() == target }
+            ?: apps.firstOrNull { it.label.lowercase().contains(target) }
             ?: apps.firstOrNull { it.packageName.lowercase().contains(target) || it.className.lowercase().contains(target) }
     val cached = find(LauncherApps.all(context))
     fun start(app: LauncherApps.App): Boolean = try {

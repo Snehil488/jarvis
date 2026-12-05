@@ -1,51 +1,47 @@
+/**
+ * How an action is classified, and its identity. The classifications (`hasSideEffect`,
+ * `informationOnly`, `setsAbsoluteState`, `repeatsUncertain`, `blocksProgress`,
+ * `repeatableStep`) are decisions and live in Rust (`core/src/tools/operations.rs`), keyed by
+ * the spec type a tool lowers to. `canonical` and `operationKey` stay here: the
+ * key is persisted in workflow journals on phones and depends on ICU `localeCompare`
+ * key ordering, NFC normalisation and JS number formatting, so it must be computed by
+ * the engine that wrote the stored ones.
+ */
 import type { ActionSpec } from "../types";
+import { coreCall } from "../core";
 
 /** Unknown action types are conservatively treated as effects. Reads may repeat. */
 export function hasSideEffect(spec: ActionSpec): boolean {
-  if (["schedule", "agenda", "routine", "playbook"].includes(spec.type))
-    return !["get", "list", "show"].includes(String(spec.do ?? "get"));
-  if (spec.type === "tv_control") return !["status", "look"].includes(String(spec.do));
-  return ![
-    "read_agent_result",
-    "check_action_outcome",
-    "consult_agent",
-    "weather",
-    "news",
-    "search_web",
-    "read_webpage",
-    "places",
-    "directions",
-    "clipboard",
-    "read_file",
-    "list_dir",
-    "time",
-    "day",
-    "notifications",
-    "screenshot",
-  ].includes(spec.type);
+  return coreCall("tools.has_side_effect", String(spec.type), String(spec.do), spec.do == null);
+}
+
+/** May an information-only turn (a consultation) run this? Reads of the web, the clock and
+ *  the user's own stores only: stricter than `!hasSideEffect`. */
+export function informationOnly(spec: ActionSpec): boolean {
+  return coreCall("tools.information_only", String(spec.type), String(spec.do), spec.do == null);
 }
 
 /** Re-applying an absolute state after a later mutation is a new operation. */
 export function setsAbsoluteState(spec: ActionSpec): boolean {
-  return (
-    ["set_volume", "open_app", "close_app", "open_url", "screen"].includes(spec.type) ||
-    (spec.type === "device" &&
-      [
-        "flashlight_on",
-        "flashlight_off",
-        "dnd_on",
-        "dnd_off",
-        "ringer_normal",
-        "ringer_vibrate",
-        "ringer_silent",
-        "media_play",
-        "media_pause",
-        "brightness",
-        "auto_rotate_on",
-        "auto_rotate_off",
-        "lock_screen",
-      ].includes(String(spec.do)))
-  );
+  return coreCall("tools.sets_absolute_state", String(spec.type), String(spec.do));
+}
+
+/** Could `next` repeat one of the effects this request ran whose outcome is unknown? `null`
+ *  stands for one this request can't describe (it came from a resumed run). */
+export function repeatsUncertain(uncertain: (ActionSpec | null)[], next: ActionSpec): boolean {
+  return coreCall("tools.repeats_uncertain", uncertain, next);
+}
+
+/** Does an unconfirmed effect leave the rest of the request unknowable (a phone or PC task,
+ *  or one this request can't describe)? Only then does the round budget stop growing. */
+export function blocksProgress(uncertain: (ActionSpec | null)[]): boolean {
+  return coreCall("tools.blocks_progress", uncertain);
+}
+
+/** A relative step ("volume up", "next track") whose repeat is another step once the
+ *  earlier one worked. */
+export function repeatableStep(spec: ActionSpec): boolean {
+  return coreCall("tools.repeatable_step", String(spec.type), String(spec.do));
 }
 
 export function canonical(value: unknown): unknown {

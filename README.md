@@ -3,37 +3,39 @@
 
 **Control your phone. Work on your PC. Boss your TV around.**
 
-JARVIS is a voice assistant for Android that can open your apps, handle stuff on your paired Windows PC, dig up answers with sources, and actually remember things about you. Say **"Hey Jarvis"**, type something, or pick a specialist agent. Your call.
+JARVIS is a voice assistant for Android that can open your apps, handle stuff on your paired Windows PC, dig up answers with sources, build you pages and documents, and actually remember things about you. Say **"Hey Jarvis"**, type something, or pull it up over whatever app you're in. Your call.
 
-There's a new [ecosystem foundation preview](docs/ECOSYSTEM-IMPLEMENTATION.md) that adds Health and private diagnostics. It's off until you flip it on in Settings → Ecosystem Health → Foundation preview. Nothing about your current release changes, and the later ecosystem milestones are still waiting on the recorded live acceptance gate.
+**New in 3.1:** say several things in one go, everyday wording runs instantly, JARVIS learns how you phrase things, and you (or JARVIS) can edit the pages and documents it makes. Plus everything from 3.0: faster answers, a redesigned home and chat, JARVIS over any app, pages/documents/code you can keep, PDF and text-file attachments, a STOP that cancels the request in flight, and much better contact matching.
+
+There's an ecosystem foundation preview that adds Health and private diagnostics. It's off until you flip it on in Settings → Advanced → Ecosystem Health → Foundation preview. Nothing about your current setup changes, and the [later ecosystem milestones](docs/ECOSYSTEM-PLAN.md) are still waiting on the recorded [live acceptance gate](docs/acceptance/FOUNDATION.md).
 
 **[Download for Android](https://github.com/AnaaySampat/jarvis/releases/latest)**
+· [Website](https://anaaysampat.github.io/jarvis/)
 · [Get started](#get-started)
-· [What's new in v2.5.0](https://github.com/AnaaySampat/jarvis/releases/tag/v2.5.0)
+· [What's new in 3.1](https://github.com/AnaaySampat/jarvis/releases/tag/v3.1.0)
 · [Windows companion](https://github.com/AnaaySampat/jarvis-windows)
 
-<table align="center">
-  <tr>
-    <th align="center">Modern</th>
-    <th align="center">Iron Man</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="screenshot-home.png" width="340" alt="JARVIS for Android - Modern home screen" /></td>
-    <td align="center"><img src="screenshot-ironman.jpg" width="340" alt="JARVIS for Android - Cyan Iron Man home screen" /></td>
-  </tr>
-</table>
+<p align="center"><img src="screenshot-home.png" width="340" alt="JARVIS for Android - home screen" /></p>
 
 ## The good stuff
 
 ### Talk to your phone, and it just does things
 
-Tell JARVIS to open an app, play a song, snap a photo or change a setting. It looks at your screen, works through the task one step at a time, and double-checks that it actually worked. It runs natively on Android, so it keeps going even when another app is in front. And if it starts doing something weird, there's a floating **STOP** button you can smash from anywhere.
+Tell JARVIS to open an app, play a song, snap a photo or change a setting. It looks at your screen, works through the task one step at a time, and double-checks that it actually worked. It runs natively on Android, so it keeps going even when another app is in front. And if it starts doing something weird, there's a floating **STOP** button you can smash from anywhere. STOP cancels the request in flight, phone tasks included, and a stopped answer isn't read out.
 
-The everyday stuff (flashlight, volume, brightness, music) skips all that and goes straight to your phone. Messages and calls work with contact names, and you get a confirmation on screen before anything goes out, so no accidental "I love you" to your boss. **"Hey Jarvis"** listens on-device through a foreground service, even when the app's in the background. Push-to-talk, spoken replies and conversation mode are in there too.
+The everyday stuff (flashlight, volume, brightness, timers, opening an app) skips all that and runs instantly, even before you've added an AI key. Say several in one go ("torch on and set an alarm for 7") and it runs each step and tells you how each went. Say something your own way twice and it learns it, so next time it skips the AI (**Memory ▸ Learned phrasings**). Messages and calls find the right contact even with a nickname like "Mom", accents or emoji, the words in a different order or a typo or two, and JARVIS asks "Did you mean …?" when it isn't sure. You always get a confirmation on screen before anything goes out, so no accidental "I love you" to your boss. **"Hey Jarvis"** listens on-device through a foreground service, even when the app's in the background. Tap-to-talk sends as soon as you stop speaking, and spoken replies and conversation mode are in there too.
+
+### A home that gets out of the way
+
+The phone home talks in sentences instead of widgets: a greeting, the weather, a few things to try, and your answer right there in big type. One bar at the bottom does typing and talking, and the orb in it is the talk button, right under your thumb. The **+** menu attaches a photo or file, turns on web search for your next request, or runs a routine. If something needs fixing (say, app control is off), a banner tells you. All of it sits on a 3D background.
 
 ### Watch it work in chat
 
-The 2.5.6-rc.3 build shows tool calls live inside each reply. Tap a row to peek at its safe inputs, outcome and timing. Longer phone/PC tasks stack their progress underneath, with links to Tasks and STOP. Activity sticks around with your saved chats, and if something gets interrupted, it comes back marked as unconfirmed so you can check on it. All of this is in the local signed APK, and the [validation status](docs/STATUS.md) has the details.
+Replies come as cards with a thinking indicator while JARVIS works. Code blocks get **Copy** (HTML also gets **Preview**), tables and inline code render properly, math is drawn as real notation and spoken as words, and a button takes you back to the latest message. Tool calls show up live inside each reply. Tap a row to peek at its safe inputs, outcome and timing. Longer phone/PC tasks stack their progress underneath, with links to Tasks and STOP. Activity sticks around with your saved chats, and if something gets interrupted, it comes back marked as unconfirmed so you can check on it.
+
+### Pages, documents and code
+
+Ask JARVIS to **make** something and it shows up as a card in chat: a web page that runs ("make me a tip calculator", "a snake game"), a document (notes, essays, letters) you can **Save as PDF**, or code with **Copy**. Tap **Edit** to change the text yourself, or ask JARVIS to change one line and it edits just that bit. Bigger changes rewrite the same one, keeping earlier versions you can step back through and restore. **☰ ▸ Artifacts** lists everything it's made, and **Share** sends one as a file. Pages run in a locked-down viewer that can't reach JARVIS, your files or your keys.
 
 ### Specialist agents (research runs right on your phone)
 
@@ -48,13 +50,11 @@ Pick an agent from the row in chat, use a handle like `@research`, or just say *
 | **Content** | Drafts posts, messages and docs, and makes images with a supported provider. |
 | **Desktop & Browser** | Works in Windows apps or your PC's browser, signed-in sessions included. Needs the paired Windows app. |
 
-Handoffs between agents and whatever they find show up right in the conversation. You can also attach a **photo or screenshot** and ask JARVIS about it.
+Handoffs between agents and whatever they find show up right in the conversation. You can also attach a **photo, screenshot, PDF or text file** and ask JARVIS about it.
 
 ### Hand gestures (preview)
 
-On your phone, tap **Gestures** in the top action row to get set up and calibrated. **Guide** walks you through placement, practice and assigning actions. **Phone** gives you playback, volume, flashlight and brightness controls with no PC. Custom-pose capture now has you pick the action first, shows a countdown with progress, then lets you try a safe practice run.
-
-Open **Hands-free** on Home to read, follow steps or control music. Reading and step buttons work even with the camera off. Hit **Learn** to practice without anything actually triggering, or **Tune** for presets and mappings, then fire up the camera when you're ready. Settings → Voice links to the same spot.
+Open **☰ ▸ Activities** to read, follow steps or control music hands-free. **Guide** walks you through placement, practice and assigning actions. Hit **Learn** to practice without anything actually triggering, or **Tune** for presets and mappings, then fire up the camera when you're ready. Custom-pose capture has you pick the action first, shows a countdown with progress, then lets you try a safe practice run. The same settings live under **Settings → Advanced → Activities & gestures**.
 
 You can control music/TV, PC slides, push-to-talk, instructions and timers, reading/bookmarks, saved routines, mic mute, countdown photos, HUD pinch/drag and your own calibrated poses. Remap whatever you want and tweak the hold/release timing. Recognition stays on-device, there's always a visible Stop button, and sessions cap out at five minutes. Check [gesture controls](docs/GESTURE-CONTROLS.md) for setup, defaults and limitations.
 
@@ -62,7 +62,7 @@ You can control music/TV, PC slides, push-to-talk, instructions and timers, read
 
 Scan a QR code to pair, then **throw whole tasks at your PC**, watch its screen live and control it by touch. Works on the same Wi-Fi or from anywhere through Tailscale. Turn on Wake-on-LAN and you can wake the paired PC from your home network too.
 
-It goes the other way as well. Say **"Set an alarm on my phone"** at your PC (or send it through the PC's WhatsApp integration) and it reaches your phone and reports back. Alarms, timers, reminders, device switches, volume and music all work. Switch it on under **Settings → PC & WhatsApp**.
+It goes the other way as well. Say **"Set an alarm on my phone"** at your PC (or send it through the PC's WhatsApp integration) and it reaches your phone and reports back. Alarms, timers, reminders, device switches, volume and music all work. Switch it on under **Settings → Devices**.
 
 ### TV control, by voice and by sight
 
@@ -74,19 +74,21 @@ Share a **YouTube or Netflix link** to JARVIS from Android's Share menu and it p
 
 **Tell one device and both know.** Saved facts and routines sync between your phone and paired PC when they're connected. Forget something on one and it's gone from the other. There's an optional daily memory digest that skims your own messages while JARVIS is open and keeps up to five new facts. Review or delete them in Memory, or turn the digest off.
 
-Got stuff you ask for all the time? Make it a named routine like **"movie night"** or **"bedtime"**. Run it by voice or from the home-screen card, and edit the steps and schedules right in the app. Timed routines can ping you even when JARVIS is closed, and you just tap the notification to run them. A synced timed routine keeps running on the device where it started.
+Got stuff you ask for all the time? Make it a named routine like **"movie night"** or **"bedtime"**. Run it by voice or from the home screen's **+** menu, and edit the steps and schedules right in the app. Timed routines can ping you even when JARVIS is closed, and you just tap the notification to run them. A synced timed routine keeps running on the device where it started.
 
 **"When I get home, turn on the TV and play lofi."** Arrival routines spot your home Wi-Fi and send you a tap-to-run notification. No location permission needed.
 
 ### Cyan Iron Man HUD, or a clean Modern look
 
-Go full **Iron Man** with the animated reactor and helmet, HUD fonts and ring gauges. Or keep it chill with the **Modern orb** and clean cards you saw up top. Tweak colours, fonts, glow, backgrounds (your own pic works too), card order and spacing. Save your own themes or import someone else's.
+**☰ ▸ Appearance** switches between the clean **Modern** look and full **Iron Man** with the animated reactor and helmet, HUD fonts and ring gauges. Tweak colours, fonts, glow, backgrounds (your own pic works too), which cards show, their order and spacing. Save your own themes or import someone else's. Or just say "Switch to Iron Man mode".
 
-The home screen pulls together voice and device status, routines, weather, agenda, battery and network cards. There's a command palette, plus searchable settings, memory and recent chats, so nothing's hard to find.
+Settings, memory and recent chats are all searchable, so nothing's hard to find.
 
 ### Pick your AI (with backups if one flakes out)
 
-Use **Gemini, Groq or Vertex AI**, and toss in optional OpenRouter, NVIDIA and Mistral keys if you want. Pick a provider and model yourself, or let **Auto** route requests across whatever models your keys can reach. Smart routing looks at how hard the task is and how the models rank, and if a key or model hits a limit, JARVIS just tries the next one.
+Use **Gemini, Groq or Vertex AI**, and toss in optional OpenRouter, NVIDIA and Mistral keys if you want. Pick a provider and model yourself, or let **Auto** route requests across whatever models your keys can reach. Smart routing looks at how hard the task is and how the models rank, and if a model is overloaded or out of quota, the next one starts straight away.
+
+Answers are quick: everyday requests think only as much as they need, and the connection to the model opens while you're still talking or typing. Web search can fall back to [Tavily](https://tavily.com/) and [Keenable](https://docs.keenable.ai) if you add their keys (Keenable logs searches under its default data policy).
 
 The whole assistant lives inside the Android app and uses the cloud AI providers you choose. **No PC and no self-hosted server needed** for the phone assistant or research.
 
@@ -98,6 +100,7 @@ The whole assistant lives inside the Android app and uses the cloud AI providers
 | "@research compare three note-taking apps and cite your sources." | Researches and compares options right on your phone. |
 | "Message Mom on WhatsApp: on my way." | Writes the message and waits for your thumbs-up. |
 | "Play Stranger Things season 1 episode 1 on the TV." | Finds the episode and plays it on your TV. |
+| "Make me a tip calculator." | Builds a working page you can run, change and keep. |
 | "Remember that I prefer short answers." | Saves it and shares it with your paired PC. |
 | "When I get home, turn on the TV and play lofi." | Sets up an arrival routine you run from its notification. |
 | "Switch to Iron Man mode." | Changes up the home-screen look. |
@@ -106,14 +109,15 @@ Also in the box: weather, news, web search, places and directions, reminders, al
 
 ## Get started
 
-**Android 7.0+ · 64-bit ARM · Current release: v2.5.0**
+**Android 7.0+ · 64-bit ARM · Current release: v3.1.0**
 
 1. **[Grab the latest APK](https://github.com/AnaaySampat/jarvis/releases/latest)** and install it on your phone.
 2. **Poke around without an AI key**, or **hook up a provider** during setup. Get a key from [Google AI Studio](https://aistudio.google.com/) or [Groq](https://console.groq.com/), or use a Vertex AI service-account JSON file for Google Cloud.
 3. **Turn on what you want.** App control needs Android Accessibility access. Contacts, notification access and other permissions get requested when they're needed.
-4. **Start with the mic or chat.** If you feel like it, open **Remote PC & TV** to pair the [Windows app](https://github.com/AnaaySampat/jarvis-windows) or set up your TV.
+4. **Make it one gesture away (optional).** **Settings → Voice → Make JARVIS your phone's assistant**, then pick JARVIS as the digital assistant app. Your assistant gesture now pops JARVIS up as a card over whatever app you're in, already listening, in place of your current assistant. It answers, does the thing, and gets out of the way.
+5. **Start with the orb or the bar at the bottom.** If you feel like it, open **☰ ▸ PC & TV** to pair the [Windows app](https://github.com/AnaaySampat/jarvis-windows) or set up your TV.
 
-First launch gives you a quick intro to the buttons and lets you pick your shortcut bar. Add whatever shortcuts you like, reorder them, and swipe the bar if they don't all fit. You can change them or replay the intro any time under **Settings → Interface → Edit top bar**. **Capabilities** has example requests if you're stuck on what to say.
+Not sure how something works? **☰ ▸ Docs** explains every feature, with requests you can try straight from the page. First launch goes straight to setup. **☰ ▸ Edit top bar** picks your shortcut buttons and their order (replay the intro to the buttons from there too); swipe the bar if they don't all fit. The home screen starts simple; **☰ ▸ Appearance** brings back the device, battery, network and action-log cards. **☰ ▸ Ideas** has example requests if you're stuck on what to say.
 
 Your keys are encrypted on the phone with Android Keystore and only go to their own provider. Check [security and permissions](docs/SECURITY.md) to see how phone and PC control are protected.
 
@@ -123,12 +127,12 @@ Your keys are encrypted on the phone with Android Keystore and only go to their 
 - **PC features** need the paired Windows app. Keep it updated so shared memory and requests between devices keep working. Incoming requests need JARVIS open or recently used on the phone. Wake-on-LAN needs to be enabled on the PC and both devices on the same home network.
 - **TV setup** needs network/USB debugging turned on and an address JARVIS can reach. Remote Start is what lets supported TVs wake up. If you've got separate router networks, you might need Access Point mode or a Tailscale address.
 - **"Send this to the TV"** hands off supported YouTube or Netflix playback from your phone, and it needs notification access. YouTube uses the detected playback position, and Netflix uses its saved resume point. The phone-to-TV handoff still needs an end-to-end device test.
-- **Phone-side WhatsApp commands** are experimental and still need an end-to-end device test. Listed contacts can send "Jarvis, …" requests, answered through WhatsApp's notification reply action, even when the PC is offline. Set it up in **Settings → PC & WhatsApp**. "Message yourself" doesn't create the notifications this relies on, so if you want to use your own number, JARVIS needs a separate number. Android's background limits may mean you have to tap a notification to keep things going.
+- **Phone-side WhatsApp commands** are experimental and still need an end-to-end device test. Listed contacts can send "Jarvis, …" requests, answered through WhatsApp's notification reply action, even when the PC is offline. Set it up in **Settings → Devices**. "Message yourself" doesn't create the notifications this relies on, so if you want to use your own number, JARVIS needs a separate number. Android's background limits may mean you have to tap a notification to keep things going.
 - **Android permissions** can limit direct controls. Wi-Fi, Bluetooth, mobile data and airplane mode fall back to the step-by-step operator when direct switching is blocked. On Android 15+, JARVIS can only directly end the Do Not Disturb rule it started itself. For sideloaded notification access, you may need to go to **App info → ⋮ → Allow restricted settings** first.
 - **Research** reads public page text, so JavaScript-only, login-protected or challenged pages might need another source. Places lookup can fail when public map services time out.
-- **Recorded v2.5.0 validation:** 522 TypeScript tests passed (9 skipped) and 148 native tests passed, plus typecheck, lint and web/native APK builds. Device checks ran on an SM-E156B on Android 16 and a Sony BRAVIA TV. Per-feature coverage is in the status and device-test reports below.
+- **Test coverage** differs per feature. What's been checked on a real device and what's only unit-tested is in the status doc below.
 
-See [feature status and known gaps](docs/STATUS.md), [device fixes and checks](docs/FIXES-2026-10-24.md) and [TV and notification test results](docs/TV-TESTING-2026-10-24.md).
+See [feature status and known gaps](docs/STATUS.md).
 
 </details>
 
@@ -136,14 +140,22 @@ See [feature status and known gaps](docs/STATUS.md), [device fixes and checks](d
 
 ## Build and run
 
-The Android app runs on a Tauri 2 / Rust shell, a React interface, a TypeScript brain and a Kotlin plugin. Architecture and contributor notes live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CLAUDE.md](CLAUDE.md).
+The Android app runs on a Tauri 2 / Rust shell, a React interface, a TypeScript brain whose decisions run in a Rust core (compiled to WebAssembly), and a Kotlin plugin. Architecture and contributor notes live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CLAUDE.md](CLAUDE.md). Moving more of the brain into Rust? The porting rules, pre-merge checks and open points are in [the brain README](jarvis-studio-gui/src/brain/README.md) under "What runs in Rust".
 
 Run everything from `jarvis-studio-gui/`.
+
+You need Node and Rust (Tauri needs Rust anyway). The first `npm test`, `npm run dev` or `npm run build` compiles the Rust core in `core/` to WebAssembly and adds the `wasm32-unknown-unknown` target if it's missing (`rustup target add wasm32-unknown-unknown` does the same by hand).
 
 Quick checks (no Android toolchain needed):
 
 ```bash
 npm run typecheck && npm run lint && npm test
+```
+
+The Rust core has its own checks (from `jarvis-studio-gui/core/`):
+
+```bash
+cargo test && cargo clippy --all-targets -- -D warnings
 ```
 
 Want to see the HUD in a browser? Native plugins don't exist there, so phone control, wake word and TTS won't work. You just get layout and chat:
@@ -178,27 +190,29 @@ Stuff to know before you build:
 - **The emulator is for UI, onboarding and chat.** Audio, wake word, app control and PC pairing have only been checked on a real phone. `-Mic` pipes your laptop mic in, but nobody's tried voice through it yet.
 - **Don't run `adb shell am force-stop com.jarvis.app`.** Android responds by switching off JARVIS's accessibility service, and every phone task breaks until you turn it back on in Settings ▸ Accessibility. To restart, use `adb install -r` or `am start` instead.
 
-A signed release build reads `src-tauri/gen/android/keystore.properties` (copy `keystore.properties.example` to start). Without it, the release APK falls back to the debug key so you can still sideload it. `src-tauri/gen/android` is committed on purpose. It holds hand-made settings (`allowBackup="false"`, the release cleartext rule, signing) that a fresh `tauri android init` would wipe out.
+A release build is signed with the key named in `src-tauri/gen/android/keystore.properties` or, if that's absent, `~/.jarvis-signing/keystore.properties` (see `keystore.properties.example`). With neither, the release APK is unsigned and won't install. It never falls back to the debug key. A debug APK is signed with your machine's debug key, so it can't update the published app; don't uninstall to get around that, it wipes your data. `src-tauri/gen/android` is committed on purpose. It holds hand-made settings (`allowBackup="false"`, the release cleartext rule, signing) that a fresh `tauri android init` would wipe out.
 
 ## Releasing
 
-The app checks for updates at launch and roughly every six hours in the background. When there's one, a popup shows the feature count, highlights and fixes. Users can download right in the app, snooze until tomorrow, skip a version, or check manually under **Settings → System → Updates**. Wi-Fi auto-download is optional. Before Android asks anyone to confirm the install, the APK gets checked against its release checksum and the installed app's package/signing identity.
+The app checks for updates at launch and roughly every six hours in the background. When there's one, a popup shows the feature count, highlights and fixes. Users can download right in the app, snooze until tomorrow, skip a version, or check manually under **Settings → Advanced → Ecosystem Health → Updates**. Wi-Fi auto-download is optional. Before Android asks anyone to confirm the install, the APK gets checked against its release checksum and the installed app's package/signing identity.
 
 For each release:
 
 1. Bump the version in `jarvis-studio-gui/package.json`, its lockfile, `src-tauri/tauri.conf.json` and the app's Cargo package/lockfile. Set `bundle.android.versionCode` explicitly to something higher than every published build, RCs and betas included.
 2. Add `docs/releases/v<version>.json` with `versionName`, `title`, `features` and `fixes`. Each highlight needs a stable `id`, a short `title` and an optional `description`. Add matching Markdown notes too.
-3. Tag and push the matching version. `.github/workflows/release.yml` runs the checks, builds the signed arm64 APK, inspects its package/version/ABI, verifies the signature and generates `android-update.json` with the real APK size and SHA-256. Before publishing, it checks that the Android build code beats every published legacy and manifest-based release, uploads all assets to a draft, then publishes the whole release. The existing foundation-promotion gates still apply.
+3. Tag and push the matching version. `.github/workflows/release.yml` runs the checks, builds the signed arm64 APK, inspects its package/version/ABI, verifies the signature and generates `android-update.json` with the real APK size and SHA-256. Before publishing, it checks that the Android build code beats every published legacy and manifest-based release, uploads all assets to a draft, then publishes the whole release.
+
+Don't create or edit a release by hand: the tag must be exactly `v<version>` (`v3.0.0-rc.1`, not `RC1`), and without `android-update.json` the app can only link to the page. Hyphenated versions publish as prereleases, which only the beta channel is offered; a plain version reaches everyone, so install the build on a phone and check it before you tag it. The [foundation gate](docs/acceptance/FOUNDATION.md) isn't part of a release: it decides when the ecosystem features behind the Foundation preview can ship to everyone.
 
 The release has to use the **same signing key as the installed app**, passed in through the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD`. The updater rejects signing mismatches, and uninstalling is not an update strategy. "Run workflow" does a dry run and uploads artifacts without publishing anything.
 
 The first updater-enabled release has to be installed through the existing release link. After that, people can update in the app. Background timing depends on Android's scheduling, and if notification permission is denied, the popup will be waiting next time JARVIS opens.
 
-More in [the implementation plan and validation notes](docs/ANDROID-AUTO-UPDATE-PLAN.md).
+How the updater works is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Keys and security
 
-JARVIS needs at least one free key, either [Google AI Studio](https://aistudio.google.com/) (Gemini) or [Groq](https://console.groq.com/), entered in the app's Settings. OpenRouter, NVIDIA and Mistral keys are optional extra fallbacks, and a Vertex AI service-account JSON works too. You can also add a [Tavily](https://tavily.com/) key to back up web search when Gemini can't answer. Keys live on the phone, encrypted with an Android Keystore key, only go to the provider they belong to, and there are none in this repo.
+JARVIS needs at least one free key, either [Google AI Studio](https://aistudio.google.com/) (Gemini) or [Groq](https://console.groq.com/), entered in the app's Settings. OpenRouter, NVIDIA and Mistral keys are optional extra fallbacks, and a Vertex AI service-account JSON works too. You can also add a [Tavily](https://tavily.com/) or [Keenable](https://docs.keenable.ai) key to back up web search when Gemini can't answer. Keys live on the phone, encrypted with an Android Keystore key, only go to the provider they belong to, and there are none in this repo.
 
 Giving an assistant control of your phone is a real trust decision, and we don't take it lightly. [docs/SECURITY.md](docs/SECURITY.md) covers what the app does to limit the risk and what's still open. If you find a vulnerability, please report it privately through GitHub's *Report a vulnerability* (Security tab) instead of a public issue.
 
@@ -213,12 +227,19 @@ aura-android/
 ├── docs/
 │   ├── ARCHITECTURE.md          ← how the app is put together
 │   ├── STATUS.md                ← what works, what's open, how it was verified
-│   ├── SECURITY.md              ← the white-hat audit and its fix status
-│   └── archive/                 ← the original 2026-06 plan + build log (history)
+│   ├── TESTS-NEEDED.md          ← checks waiting for a real device
+│   ├── SECURITY.md              ← security status and open findings
+│   ├── GESTURE-CONTROLS.md      ← gesture setup, defaults and limits
+│   ├── USER_SKILLS.md           ← importing your own task instructions
+│   ├── AGENT_WORKFLOWS.md       ← workflow checkpoint contracts
+│   ├── ECOSYSTEM-PLAN.md        ← the gated roadmap
+│   ├── acceptance/              ← release-gate procedure and evidence
+│   └── releases/                ← notes for the current version (the release workflow reads them)
 ├── jarvis-studio-gui/           ← the app
 │   ├── src/                     ← React HUD
 │   │   ├── brain/               ← the TypeScript brain (see src/brain/README.md)
 │   │   ├── components/, hud/, hooks/
+│   ├── core/                    ← Rust core: the brain's pure decisions, built to WebAssembly
 │   └── src-tauri/               ← Rust shell
 │       └── tauri-plugin-phone/  ← the Kotlin↔Rust↔JS Android plugin
 ```

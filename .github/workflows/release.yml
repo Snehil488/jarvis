@@ -7,8 +7,7 @@
 # Signing: the APK must carry the key the installed app was signed with, or Android
 # refuses the update. Add repository secrets ANDROID_KEYSTORE_BASE64 (the keystore file,
 # base64), ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD (gen/android uses one password
-# for store and key). For the debug keystore the app may have been built with so far:
-# ~/.android/debug.keystore, alias androiddebugkey, password android.
+# for store and key). Without them a dry run builds an unsigned APK.
 name: Release
 
 on:
@@ -25,7 +24,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') }}
-      REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/heads/release/') }}
     defaults:
       run:
         working-directory: jarvis-studio-gui
@@ -54,22 +52,19 @@ jobs:
           java-version: 17
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android, wasm32-unknown-unknown
 
       - name: Install packages
         run: npm ci
       - name: Typecheck, lint, tests
         run: |
+          cargo test --manifest-path core/Cargo.toml
           npm run typecheck
           npm run lint
           npm test
           npm run test:contracts
           npm run test:release-gate
           node --test ../scripts/build-android-update.test.mjs
-
-      - name: Stable foundation promotion requires live acceptance evidence
-        if: env.PUBLISH == 'true' && !contains(github.ref_name, '-')
-        run: npm run check:foundation-gate
 
       - name: Signing key
         env:
@@ -82,13 +77,8 @@ jobs:
               echo "::error::No signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASSWORD). An APK signed with a throwaway key can't update the installed app, so nothing is published."
               exit 1
             fi
-            if [ "$REQUIRE_SIGNING" = "true" ]; then
-              echo "::warning::Signing secrets are missing. Building an unsigned release APK for local signing; no replacement key is generated."
-              echo "JARVIS_UNSIGNED_RELEASE=1" >> "$GITHUB_ENV"
-              echo "APK_UNSIGNED=true" >> "$GITHUB_ENV"
-              exit 0
-            fi
-            echo "::warning::No signing secrets: this dry run is signed with a throwaway debug key."
+            echo "::warning::No signing secrets: this dry run builds an unsigned APK."
+            echo "APK_UNSIGNED=true" >> "$GITHUB_ENV"
             exit 0
           fi
           echo "$KEYSTORE_B64" | base64 -d > src-tauri/gen/android/release.keystore

@@ -1,6 +1,8 @@
 # Foundation acceptance
 
-Status: **gate closed; physical-device evidence pending** (2026-10-31).
+Status: **gate closed.** The evidence ledger is empty; physical-device evidence is pending.
+The [ecosystem plan](../ECOSYSTEM-PLAN.md) milestones after the foundation must not ship
+until this gate passes.
 
 ## Repeatable checks
 
@@ -65,9 +67,12 @@ user's existing explicit authorization; scripted tests do not send messages.
 
 ## Measured evidence and promotion
 
-`foundation-evidence.json` is the actual evidence ledger. It is intentionally empty.
-`npm run check:foundation-gate` prints missing requirements and exits nonzero until
-the gate passes. Unit-test fixtures in `scripts/foundation-gate.test.mjs` are
+`foundation-evidence.json` is the actual evidence ledger. Do not fill it with inferred
+results. `npm run check:foundation-gate` prints missing requirements and exits nonzero until
+the gate passes. The release workflow doesn't run it (since 2026-12-02): app releases, stable
+or prerelease, ship without it, while the ecosystem milestones stay behind the Foundation
+preview (off by default). Turning that preview on by default, or shipping Milestone 2 onwards,
+needs this gate to pass first. Unit-test fixtures in `scripts/foundation-gate.test.mjs` are
 synthetic and must never be copied into that ledger as live results.
 
 Set `build_id` to an immutable identifier for **both** candidate binaries/source
@@ -98,8 +103,3 @@ two seconds with reconciliation, passing candidate checks and device acceptance,
 and no battery regression exceeding one percentage point. Expanded beta additionally
 requires the second handset. Record live model quality, tools, interventions,
 executor and failure category separately; unknown provider cost remains null.
-
-## Results from this implementation
-
-Validation is being recorded here after the final checks. Live-run and battery
-counts remain zero until measured on the required hardware.

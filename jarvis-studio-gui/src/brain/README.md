@@ -1,85 +1,168 @@
-# The JARVIS brain (TypeScript) — Android edition
+# The JARVIS brain (TypeScript)
 
-This directory is the **on-device assistant brain**. On Windows the brain is a Python
-program (`jarvis-studio-backend/`) that the app talks to over a local WebSocket. On
-Android there is no Python process — the brain runs **inside the app, in TypeScript**, and
-the React HUD calls it directly through `hooks/useBrain.js`.
+The on-device assistant brain. The desktop app's brain is a Python backend
+(`jarvis-studio-backend/`, a separate repo) reached over a WebSocket; on Android there is no
+Python process, so the brain runs inside the app and React calls it through
+`hooks/useBrain.js`. System design: [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md).
+Device status: [docs/STATUS.md](../../../docs/STATUS.md).
 
-**This is live code, not a scaffold.** For how it fits the rest of the app see
-[docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md); for what's verified on a device see
-[docs/STATUS.md](../../../docs/STATUS.md).
+## Port map
 
-## Port map — TypeScript file ↔ Python original
+Diff against these when phone and PC behave differently. A read-only copy may be kept at
+`reference/python-backend-spec/` (gitignored); never edit or import it.
 
-The Python originals live in the desktop app's `jarvis-studio-backend/` (a separate
-repo). They're what you diff against when a behaviour differs between the phone and the
-PC. Maintainers keep a read-only local copy at `reference/python-backend-spec/`; it is
-gitignored and not part of this repository.
-
-| This file / dir | Ports from (`jarvis-studio-backend/`) |
+| Here | Python original |
 | --- | --- |
-| `index.ts`, `ask.ts` | `main.py` (the route / observe→act orchestration) |
-| `loop.ts` | `main.py` route loop + `autopilot.py` agent loop |
-| `config.ts`, `resolveConfig.ts` | `app_secrets.py`, Settings/Onboarding key handling |
-| `types.ts` | the shared message / tool / action-spec shapes |
-| `providers/gemini.ts` | `llm/gemini_bridge.py` |
-| `providers/openaiCompat.ts` | `llm/groq_bridge.py` (Groq), plus the OpenRouter / NVIDIA / Mistral presets |
-| `providers/index.ts`, `providers/models.ts` | provider routing in `main.py` + `model_discovery.py` |
-| `routes.ts` | `llm/groq_bridge.py`'s `_model_ladder` |
-| `modelCatalog.ts`, `modelRanker.ts` | `llm/model_catalog.py`, `llm/model_ranker.py` — keep the `KNOWN` tables identical |
-| `quota.ts`, `errorClass.ts` | `llm/quota.py` — same ladder and header parsing; the phone currently leads (per-minute windows, the transient ladder) |
-| `tools/registry.ts` | `llm/live_tools.py` (`function_declarations`, `to_spec`) |
-| `tools/dispatch.ts` | `actions/__init__.py` (`run_action` dispatch) |
-| `tools/http.ts` | `weather.py`, `places.py`/`places_google.py`, `news.py`, web search |
-| `memory/store.ts` | `memory_store.py`, conversation history |
-| *(Kotlin)* `OperatorCore.kt` | `autopilot.py` — the UIAutomation loop, retargeted at AccessibilityService. Native, not TS: a hidden WebView is paused ~60s after JARVIS leaves the foreground (see docs/ARCHITECTURE.md §4) |
-| `remote/pc.ts` | the desktop HUD's WebSocket client, aimed at the unchanged backend |
+| `index.ts`, `ask.ts`, `loop.ts` | `main.py` route loop, `autopilot.py` agent loop |
+| `config.ts`, `resolveConfig.ts` | `app_secrets.py` and Settings key handling |
+| `providers/` | `llm/gemini_bridge.py`, `llm/groq_bridge.py`, `llm/model_discovery.py` |
+| `routes.ts` | `llm/groq_bridge.py` `_model_ladder` |
+| `modelCatalog.ts`, `modelRanker.ts` | `llm/model_catalog.py`, `llm/model_ranker.py`; keep the score tables identical |
+| `quota.ts` | `llm/quota.py`; the phone currently leads |
+| `tools/registry.ts` (+ `tools/definitions/`), `tools/dispatch.ts` (+ `tools/handlers/`) | `llm/live_tools.py`, `actions/__init__.py` |
+| `tools/http.ts`, `tools/location.ts` | `weather.py`, `places.py`, `news.py`, web search |
+| `agents.ts`, `results.ts` | `agents.py`, `agent_results.py` |
+| `memory/store.ts`, `memory/digest.ts`, `memory/sync.ts` | `memory_store.py`, `memory_digest.py`, `memory_sync.py` |
+| `schedule/store.ts`, `schedule/reminderTime.ts` | `actions/skills.py`, `reminders.py` |
+| `remote/tv.ts`, `remote/tvSight.ts` | `actions/tv.py`, `tv_operator.py` |
+| `remote/pc.ts` (+ `remote/pc/`) | the desktop HUD's WebSocket client |
+| `OperatorCore.kt` (plugin, Kotlin) | `autopilot.py`, retargeted at AccessibilityService |
 
-**Net-new on Android** (no Python counterpart — don't go looking for one):
-`configSecrets.ts` (Keystore-backed credentials), `modelPolicy.ts` (Auto-mode model
-classing), `modelRemap.ts` (follows Google's model retirements), `providers/catalog.ts`
-(pooled-provider model discovery), `memory/vectorStore.ts` (embedding recall),
-`memory/proceduralLearning.ts` (verified workflows), `platform/*` (the JS side of the
-Kotlin plugin), `mobile/screenConfig.ts`, `schedule/*`.
+## What runs in Rust
 
-## Tool dispositions on Android
+The brain's pure decisions live in the Rust core (`../../core/`, ARCHITECTURE §10). These
+TypeScript modules are typed facades over it, with the same exports as before:
 
-- **Ported as-is (pure HTTP/logic):** `get_weather`, `web_search`, `find_places`,
-  `get_directions`, `get_news`, `set_reminder`, `manage_routine`, `manage_playbook`,
-  `remember_fact`, `forget_fact`, `set_my_location`, `make_qr_code`, `generate_image`,
-  `clear_conversation`, `get_time`, `get_day`, `manage_schedule`, `manage_clock`.
-- **Mapped to an Android API (native plugin):** `take_screenshot`,
-  `open_application`/`close_application` (Intents/PackageManager), `open_website`,
-  `set_volume` (AudioManager), `record` (MediaRecorder),
-  `device_control`/`send_message`/`call_contact`/`navigate_to`/`play_media`/
-  `read_notifications` (one-step actions, `DirectActions.kt`),
-  `read_clipboard`, `read_file`/`list_directory` (Storage Access Framework),
-  `open_saved_file`, `customize_screen`.
-- **New on phone:** `phone_task` — the AccessibilityService operator (native Kotlin;
-  `tools/dispatch.ts` starts it and relays progress), the mobile analog of the desktop
-  `computer_*` tools.
-- **Dropped on phone:** `browser_task`, `browser_control`, `computer_task`,
-  `computer_control`. They come back only through `pc_task` (`remote/pc.ts`), which
-  forwards the whole goal to the unchanged Windows backend.
+| Facade (TS) | Rust (`core/src/`) |
+| --- | --- |
+| `modelPolicy.ts` | `policy.rs` |
+| `tools/validation.ts`, `tools/operations.ts` (side-effect rules), `results.ts`, `toolActivity.ts`, `toolMetrics.ts`, `turnTiming.ts`, `orchestration.ts` | `tools/` |
+| `memory/store.ts` (keyword recall, tombstones), `memory/digest.ts`, `memory/proceduralValidation.ts`, `skillStore.ts` | `memory/` |
+| `schedule/routines.ts`, `schedule/store.ts` | `schedule/` |
+| `tools/http.ts`, `tools/location.ts` (parsing, formatting, the private-host check) | `info/` |
+| `errorClass.ts`, `quota.ts` (the bench ladder on a `QuotaBook` the facade holds and persists), `modelRemap.ts`, `modelCatalog.ts`, `modelRanker.ts` (the ranking's rows, the tier-first ladder order, the estimate prompt and parsing), `routes.ts` (the ladder's shape per config: head, stretch order, built-in tiers), `ask.ts` `fastFirst` (the order) | `routing/` |
+| `directCommands.ts`, `oneStep.ts`, `conversation.ts`, `schedule/reminderTime.ts` (the words; `Date` stays TS), `taskGuidance.ts`, `agents.ts` `mention`, `replyChecks.ts` (re-exported by `loop.ts`) | `language/` |
+| `artifacts.ts` (writer prompt, reply clean-up, receipts, file names, the viewer's error bar), `attachments.ts` (`fileKind`, `fileNote`), `remote/tv.ts` (`shellQuote`, saved addresses, MACs, picking an installed package) | `content/` |
+| `providers/catalog.ts` (the extra providers' pickers), `providers/models.ts` (Settings model filters), `providers/gemini.ts` `genConfig` and which calls get the thought-signature bypass (`unsignedSteps`), `providers/openaiCompat.ts` (`reasoning_effort`, `wordsInsteadOfCall`) | `providers/` |
 
-## Design rules carried over from the Python brain
+The route ladder runs every turn, so its facades cache: `ladder` keeps the core's order
+per ranking (a counter bumped on every save) and per question (tier, tools, which
+providers `allowed` admits), and `routesFor` keeps the plan per config and turn class.
+A turn's quota reads, remaps, dead pooled models and the chain's de-duplication stay in
+`routes.ts`; `compute`'s best-first sort stays TS (its tie-break is `localeCompare`), as
+do `parseEstimates`' `JSON.parse` and its `String()`/`Number()` coercions, and
+`fastFirst`'s which-routes-were-slow (it skips the core when none was).
+Deliberately staying TS: `memory/vectorStore.ts` (embeddings would cross the bridge as
+megabytes of JSON), `canonical`/`operationKey` (persisted hashes depend on JS number and
+ICU ordering), the provider request bodies and reply parsing (a body is the whole palette
+plus history: ~10× slower through the bridge on every model call; reply parsing needs
+`parseToolArguments`, which stays TS), `agents.ts` `routeFor` (a lookup in the `AGENTS` table the UI reads while
+modules load, returning its `ReadonlySet`), `conversation.ts` `withToolTrace` (it
+reshapes the whole stored history every turn), and everything async: the turn loop,
+providers' fetches, storage. From the
+`content` port: `formatting.ts` (the chat renderer calls `inlineMarkdownSegments` per
+paragraph and per table cell and `splitMarkdownTables` per segment on every render, and
+the visible and spoken parses must stay one parser) with `artifacts.ts`'s `documentHtml`
+(it prints the same blocks the app shows); `wmoCodes.ts` (a table lookup called per
+forecast hour, plus `Intl.Locale`); `attachments.ts`'s `textFile` (the whole file as read,
+before the cap); and `remote/tv.ts`'s `parseLink` with `linkSeconds`/`linkUrl`/`clock`
+(the WHATWG URL parser; their numbers can be `Infinity`, which JSON can't carry) and the
+Netflix page readers `titleNameIn`/`netflixTitleIn`/`findEpisode` (a ~1 MB page each).
 
-1. **One execution path.** Native function calls and text `[ACTION]` tags both lower to
-   one action-spec, then one dispatcher — exactly like `live_tools.to_spec` feeding
-   `actions.run_action`. Keep that single chokepoint.
-2. **Never claim success you didn't get.** The spoken confirmation is built from the
-   tool's real return value (mirrors the Python "says-it-did-but-didn't" guards).
-3. **Tier-aware tool palette.** The advertised tools depend on the active provider —
-   `tools/registry.ts` `capabilitiesFor()`.
-4. **A spent route is remembered.** `quota.ts` persists its benches; keep it in sync with
-   the desktop's `llm/quota.py` when either changes.
+`hooks/useBrain.js` is now a composition of domain hooks in `hooks/brain/` (its header
+lists them). `loop.ts` and `index.ts` are split into phases in `turn/` and `requests/`
+(table below). Structure still to split: `remote/tv.ts`'s `Tv` class.
+
+### Porting another module
+
+ARCHITECTURE §10 has the rules. On top of them:
+
+- Rust goes in `core/src/<domain>.rs` and `core/src/<domain>/*.rs`, one `dispatch` arm per
+  operation via `bridge::run` / `bridge::try_run`; a new domain also needs a line in
+  `bridge.rs` and `lib.rs`.
+- Things JSON can't carry (Map, Set, Date, Error, class instances, functions, NaN) are
+  converted in the facade. No caller and no test expectation changes.
+- Optional TS fields are `#[serde(default, skip_serializing_if = "Option::is_none")]` (a
+  `null` where TS had `undefined` breaks `toEqual`). ICU `localeCompare` sorts stay TS.
+  Keep a TS bug for parity and list it below, unless it's a security hole.
+- Parity-check each port against the original TS with throwaway differential tests (random
+  inputs; for persisted state, the stored bytes) before deleting that scaffolding. If the
+  port measures slower than the TS it replaces, keep the TS.
+- Before merging: from `core/`, `cargo fmt --check`, `cargo test` and both clippy passes;
+  from `jarvis-studio-gui/`, `npm test`, `npm run typecheck`, `npm run lint`,
+  `npm run build` and `npm run test:contracts`. A `tools/registry.ts` restructure: dump
+  `toolPalette()` for several key/pairing configs before and after and compare byte for
+  byte. Anything touching startup: boot `npm run dev` and `vite preview` in Chromium and
+  check the `.wasm` loads and the app renders.
+
+### Open points
+
+- Promote the JS-parity helpers each domain wrote privately (`js_num`, `to_fixed` with JS
+  rounding, `encode_uri_component`, `cmp_utf16`, `truthy`, `String(x)`, in
+  `core/src/tools/jsval.rs`, `info/fmt.rs`, `schedule.rs`, `memory/procedural.rs`,
+  `language/jsval.rs`, `providers/json.rs`) into `js.rs`, and make `js::re`'s `i` flag fold
+  case as JavaScript does: today `ſ` matches `s` and the Kelvin sign matches `k`.
+- The model-id tables `routes.ts` used (`GOOGLE_FAST`, `GOOGLE_SMART`, …) live in
+  `core/src/routing/ladder.rs`: update them there.
+- `modelRanker.compute` takes ~2.8 ms on 300 listed models (the TS took ~1 ms): the `regex`
+  crate is built without its perf engines to keep the `.wasm` small. It runs only when a
+  provider's listing changes.
+- Where the Rust answers differently: `mention("@constructor hi")` no longer returns JS's
+  `Object` function as an agent, and a lone surrogate becomes U+FFFD crossing the bridge
+  (so a title cut mid-pair ends in U+FFFD, not half a character).
+- TS bugs kept for parity: `tools/location.ts` (the Overpass name filter strips `"` but not
+  `\`; `stripGeoQuestion` leaves "to Goa" in "how long does it take to get to Goa");
+  `schedule/store.ts` (the `"~"` meant to sort untimed items last sorts them first under
+  ICU; `applyRoutineChanges` keeps a string `ts` as `updatedAt`); `remote/pc/` (task-id
+  extraction duplicated in `session.ts`, `outbox.ts`, `tasks.ts`); `attachments.ts`
+  `fileNote` (a file containing `FILE>>>` closes the data block early); `artifacts.ts`
+  `runnablePage` (`<head[^>]*>` also matches `<header>`).
+
+## Rest of the directory
+
+| Files | Concern |
+| --- | --- |
+| `requests/` (`index.ts` `createBrain`) | One request: `context` (the brain's stores, one `BrainContext` per brain, one `LocationService` reused 10 minutes while the pin is unchanged), `deps` (dispatcher deps, consultations), `standalone` (one action without a model), `directPaths` (a direct command, a chain of them step by step, a plain read, a picture), `turnContext` + `systemPrompt` (what a model turn is sent), `turn` (one request start to finish), `history`, `entryPoints` (ask, PC, WhatsApp, resume) |
+| `turn/` (`loop.ts` `runTurn`) | One model turn's phases: `setup` (workflow, scoped deps), `reconcile` (late native receipts), `state` (one `TurnState` per turn), `model` (one ask), `answerChecks` (a reply with no tool call), `calls` + `execute` (screening and running tool calls), `roundEnd` (one-step settling, the round budget, the last answer), `finish` (completion review, final status) |
+| `directCommands.ts`, `learnedPhrasings.ts`, `agents.ts`, `conversation.ts` | Routing before and around a model turn |
+| `workflow.ts`, `recovery.ts`, `completion.ts`, `orchestration.ts`, `results.ts` | Turn checkpoints, recovery, completion review, budgets ([docs/AGENT_WORKFLOWS.md](../../../docs/AGENT_WORKFLOWS.md)) |
+| `toolActivity.ts`, `toolMetrics.ts`, `chatActivityStore.ts`, `formatting.ts` | What the chat shows and speaks |
+| `tools/availability.ts`, `tools/validation.ts`, `tools/operations.ts`, `tools/httpClient.ts`, `providers/preconnect.ts` | Palette availability, argument checks, effect classification (read or effect, information-only, repeats), transport, opening a model host's connection ahead of the call |
+| `configSecrets.ts`, `modelPolicy.ts`, `modelRemap.ts`, `errorClass.ts` | Keystore credentials, Auto-mode classing, retired models, provider errors |
+| `memory/vectorStore.ts`, `memory/proceduralLearning.ts` | Embedding recall and verified workflows; separate from keyword recall |
+| `skillStore.ts`, `taskGuidance.ts` | Imported user skills ([docs/USER_SKILLS.md](../../../docs/USER_SKILLS.md)), built-in task notes |
+| `operator/controller.ts` | Starts and polls the native operator |
+| `platform/` | JS side of the Kotlin plugin, speech, wake word, updates |
+| `schedule/routines.ts`, `whatsapp.ts`, `ecosystemHealth.ts`, `mobile/` | Routines, WhatsApp commands, health report, HUD look |
+| `replay/` | Recorded model replies played through the real turn loop |
+
+## Phone tools versus desktop
+
+- Each tool is defined once in `tools/definitions/` (declaration, lowering, group, native,
+  when it's offered); `tools/registry.ts` assembles the palette (`toolPalette`). Adding one:
+  ARCHITECTURE §3, "The advertised palette and the implementation must agree".
+- Phone-native tools go through the Kotlin plugin: apps, URLs, volume, screenshot,
+  clipboard, files (Storage Access Framework), and the one-step actions `device_control`,
+  `send_message`, `call_contact`, `navigate_to`, `play_media`, `read_notifications`.
+- `phone_task` is the AccessibilityService operator, the analogue of the desktop's
+  `computer_*` tools. The loop is Kotlin; see ARCHITECTURE for why.
+- Desktop browser and computer control are not on the phone. `pc_task` forwards the goal
+  to the paired PC.
+- Direct recording is not implemented (reported as unavailable).
+
+## Rules carried over from the Python brain
+
+1. **One execution path.** Every tool call lowers to one action spec, then one dispatcher.
+   There is no text `[ACTION]` tag parser here, unlike the desktop.
+2. **Never claim success you didn't get.** Replies are built from the tool's real result.
+3. **The palette follows what the keys can do** (`capabilitiesFor()`).
+4. **A spent route is remembered.** `quota.ts` persists its benches.
 5. **Only evidence turns a model off.** A model is marked tool-less only when a provider
-   says tool calling is *not supported*; a route is benched by what its error actually
-   says (per-minute, per-day, transient, gone). Guessing either way has cost a day of
-   broken tasks more than once — see docs/STATUS.md, 2026-09-25.
+   says tool calling is not supported; a route is benched by what its error says
+   (per-minute, per-day, transient, gone).
 
 ## Testing
 
-Tests are colocated (`foo.test.ts` next to `foo.ts`, vitest). The operator loop is
-Kotlin and tested on the JVM (`OperatorCoreTest.kt`, run with
-`./gradlew :tauri-plugin-phone:testDebugUnitTest` from `src-tauri/gen/android`).
+Tests are colocated (`foo.test.ts` next to `foo.ts`, vitest). The operator loop is tested
+on the JVM (`OperatorCoreTest.kt`): run `./gradlew :tauri-plugin-phone:testDebugUnitTest`
+from `src-tauri/gen/android`.

@@ -8,9 +8,15 @@
  * media session for playback. A remote-button press has no readback and is reported as
  * sent, never as done. What was measured on the user's Sony KD-55X8500D (Android TV 8)
  * is in docs/STATUS.md "TV control"; the traps are repeated below where they bite.
+ *
+ * The pure text helpers (shell quoting, saved addresses, MACs, picking an installed
+ * package) are Rust: `core/src/content/tv.rs`. This file keeps the `Tv` class, the network
+ * and ADB calls, `runTvControl`, share links (`parseLink` needs the WHATWG URL parser) and
+ * the Netflix page readers (they read a ~1 MB page, which would cross the bridge whole).
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { coreCall } from "../core";
 import type { ToolResult } from "../types";
 import { inTauri, resilientFetch } from "../tools/httpClient";
 import { webSearch, type HttpToolCtx } from "../tools/http";
@@ -151,11 +157,7 @@ async function invokeTvShell(host: string, command: string): Promise<ShellReply>
 
 /** The TV's addresses in a saved host ("192.168.1.20, 100.101.1.2"), in order. */
 export function tvAddresses(host: string): string[] {
-  const out: string[] = [];
-  for (const part of (host ?? "").split(/[,;\s]+/)) {
-    if (/^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/.test(part) && !out.includes(part)) out.push(part);
-  }
-  return out;
+  return coreCall("content.tv_addresses", host ?? "");
 }
 
 /** A failure that means "not reachable this way" (another address might work), as
@@ -265,33 +267,13 @@ const PRIVATE_V4 = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 
 /** "AA-BB-CC-DD-EE-FF" / "aabbccddeeff" → "aa:bb:cc:dd:ee:ff"; "" if it isn't one. */
 export function normMac(raw: unknown): string {
-  const hex = String(raw ?? "")
-    .trim()
-    .toLowerCase();
-  const m =
-    /^([0-9a-f]{2})[:-]?([0-9a-f]{2})[:-]?([0-9a-f]{2})[:-]?([0-9a-f]{2})[:-]?([0-9a-f]{2})[:-]?([0-9a-f]{2})$/.exec(
-      hex,
-    );
-  const mac = m ? m.slice(1).join(":") : "";
-  return mac === "00:00:00:00:00:00" || mac === "ff:ff:ff:ff:ff:ff" ? "" : mac;
+  return coreCall("content.norm_mac", String(raw ?? ""));
 }
 
 /** The MAC of the TV's connected interface, from its `ip -o link`: Ethernet if it's
  *  plugged in, else Wi-Fi. "" if none is up. */
 export function macFromIpLink(text: string): string {
-  const up = new Map<string, string>();
-  for (const line of (text ?? "").split("\n")) {
-    const m = /^\d+:\s*([\w.@-]+):\s*<([^>]*)>.*?link\/ether\s+([0-9a-f:]{17})/.exec(line.trim());
-    if (!m) continue;
-    const flags = m[2]!.split(",");
-    const mac = normMac(m[3]);
-    if (flags.includes("UP") && flags.includes("LOWER_UP") && mac)
-      up.set(m[1]!.split("@")[0]!, mac);
-  }
-  for (const prefix of ["eth", "wlan"]) {
-    for (const [name, mac] of up) if (name.startsWith(prefix)) return mac;
-  }
-  return up.values().next().value ?? "";
+  return coreCall("content.mac_from_ip_link", text ?? "");
 }
 
 const WAKE_WAIT_MS = 30_000;
@@ -403,6 +385,13 @@ export function parseLink(raw: string): MediaLink | null {
     if (/^\d+$/.test(jbv)) return { service: "netflix", kind: "title", id: jbv };
   }
   return null;
+}
+
+/** The link rebuilt from what parseLink accepted, so nothing else in a shared text survives. */
+export function linkUrl(link: MediaLink): string {
+  return link.service === "youtube"
+    ? `https://youtu.be/${link.id}${link.t ? `?t=${link.t}` : ""}`
+    : `https://www.netflix.com/${link.kind}/${link.id}`;
 }
 
 const PHONE_YOUTUBE = [
@@ -575,12 +564,11 @@ const KEY_SLEEP = 223;
 const KEY_WAKEUP = 224;
 const KEY_MUTE = 164;
 
-const PACKAGE = /^[A-Za-z0-9_.]+$/;
 const alnum = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** POSIX single-quoting: the only safe way to put any text into a TV shell command. */
 export function shellQuote(s: string): string {
-  return `'${s.replace(/'/g, `'\\''`)}'`;
+  return coreCall("content.shell_quote", s);
 }
 
 export async function runTvControl(
@@ -700,12 +688,7 @@ export class Tv {
     if (!key) return null;
     if (APPS[key]) return APPS[key];
     const out = await this.sh("pm list packages");
-    const matches = out
-      .split("\n")
-      .map((l) => l.replace(/^package:/, "").trim())
-      .filter((p) => PACKAGE.test(p) && alnum(p).includes(key))
-      .sort((a, b) => a.length - b.length);
-    return matches[0] ?? null;
+    return coreCall<string | null>("content.resolve_package", out, key);
   }
 
   async openApp(name: string): Promise<ToolResult> {
@@ -806,7 +789,7 @@ export class Tv {
       return this.playback(what);
     }
     await this.sh(
-      "cmd media_session dispatch play-pause || media dispatch play-pause || input keyevent 85 126 127 23",
+      "cmd media_session dispatch play-pause || media dispatch play-pause || input keyevent 85",
     );
     return {
       ok: true,
@@ -815,9 +798,7 @@ export class Tv {
   }
 
   async next(): Promise<ToolResult> {
-    await this.sh(
-      "cmd media_session dispatch next || media dispatch next || input keyevent 87 166 90 274",
-    );
+    await this.sh("cmd media_session dispatch next || media dispatch next || input keyevent 87");
     const pkg = await this.focusedPackage();
     const label = APP_NAMES[pkg] ?? "the TV";
     return { ok: true, summary: `Sent next to ${label}.` };
@@ -825,7 +806,7 @@ export class Tv {
 
   async previous(): Promise<ToolResult> {
     await this.sh(
-      "cmd media_session dispatch previous || media dispatch previous || input keyevent 88 167 89 275",
+      "cmd media_session dispatch previous || media dispatch previous || input keyevent 88",
     );
     const pkg = await this.focusedPackage();
     const label = APP_NAMES[pkg] ?? "the TV";
@@ -869,12 +850,25 @@ export class Tv {
         `-f 0x30000000 -e source 30 -n ${NETFLIX}/.MainActivity`,
     );
     let pressedOk = false;
+    let pressedPlay = false;
     let sawStop = false;
     for (let elapsed = 0; elapsed < 45_000; elapsed += 2500) {
       await this.wait(2500);
       const s = (await this.sessions()).get(NETFLIX);
       if (!s || s.state !== 3) {
         sawStop = true;
+        // Nothing playing or loading 10 s on: Netflix sits on the show's page, its Play
+        // button focused — it autoplays only a show the profile is partway through
+        // (2026-10-20, "play The Big Bang Theory"). One OK plays it.
+        if (
+          !pressedPlay &&
+          elapsed >= 7_500 &&
+          (!s || [0, 1, 2].includes(s.state)) &&
+          (await this.focusedPackage()) === NETFLIX
+        ) {
+          await this.keyevent(KEYS.ok);
+          pressedPlay = true;
+        }
         continue;
       }
       // ponytail: the profile gate is recognised by its signature (state 3 stuck at
@@ -1046,15 +1040,22 @@ export class Tv {
     const before = await this.muted();
     await this.keyevent(KEY_MUTE);
     await this.wait(800);
-    const after = await this.muted();
-    if (after === null)
-      return { ok: true, summary: "Sent mute to the TV (it doesn't report whether it's muted)." };
-    if (after === before) {
+    let after = await this.muted();
+    if (after !== null && after === before) {
       await this.sh(
         "cmd media_session dispatch mute || cmd audio set-volume-mute 3 toggle || input keyevent 91",
       );
-      return { ok: true, summary: "Sent mute to the TV." };
+      await this.wait(800);
+      after = await this.muted();
+      if (after !== null && after === before)
+        return { ok: false, summary: "I sent the TV the mute key, but its mute didn't change." };
     }
+    if (after === null)
+      return {
+        ok: true,
+        summary: "Sent mute to the TV (it doesn't report whether it's muted).",
+        verification: { status: "unverified", method: "mute_readback" },
+      };
     return { ok: true, summary: after ? "The TV is muted." : "The TV is unmuted." };
   }
 

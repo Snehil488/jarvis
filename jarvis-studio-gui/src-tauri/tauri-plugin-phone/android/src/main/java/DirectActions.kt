@@ -57,6 +57,8 @@ internal object DirectActions {
     private const val YT_MUSIC = "com.google.android.apps.youtube.music"
     private const val MAPS = "com.google.android.apps.maps"
     private val WHATSAPP = listOf("com.whatsapp", "com.whatsapp.w4b")
+    /** Phone rows read per lookup: far past any address book, short of a runaway one. */
+    private const val MAX_CONTACT_ROWS = 20_000
 
     private fun res(ok: Boolean, summary: String, code: String = if (ok) "ok" else "action_failed") =
         JSObject().apply {
@@ -156,7 +158,7 @@ internal object DirectActions {
                 }
                 "microphone_mute", "microphone_unmute" -> {
                     val manager = act.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    val mute = a.action == "microphone_mute"
+                    val mute = action == "microphone_mute"
                     manager.isMicrophoneMute = mute
                     if (manager.isMicrophoneMute == mute) res(true, "Android reports microphone ${if (mute) "muted" else "unmuted"}.")
                     else res(false, "Android did not change the microphone mute state.")
@@ -555,6 +557,11 @@ internal object DirectActions {
             }
         }
         if (DirectMatch.looksLikeNumber(who)) return candidate(who, who, route(who), app)
+        // "Call 112": too short for a number, and nobody's name. Searching Contacts for it
+        // answered an emergency with "no contact called 112".
+        if (app == "phone" && DirectMatch.isDigitsOnly(who) && isEmergencyNumber(act, who)) {
+            return candidate(who, who, "call", app)
+        }
         if (!granted(act, android.Manifest.permission.READ_CONTACTS)) {
             if (!askOnce(act, android.Manifest.permission.READ_CONTACTS, 110)) openAppSettings(act)
             return res(
@@ -563,22 +570,32 @@ internal object DirectActions {
                 "needs_permission",
             )
         }
-        return when (val pick = DirectMatch.pickContact(who, contactRows(act, who))) {
+        return when (val pick = DirectMatch.pickContact(who, contactRows(act))) {
             is DirectMatch.Pick.One -> candidate(pick.name, pick.number, route(pick.name), app)
             is DirectMatch.Pick.Ambiguous -> res(
                 false,
                 "More than one contact matches \"$who\": ${pick.names.joinToString(", ")}. Which one?",
                 "ambiguous",
             ).apply { put("names", JSONArray(pick.names)) }
-            DirectMatch.Pick.None -> {
+            is DirectMatch.Pick.None -> {
                 // A WhatsApp group (or a chat not in Contacts) can still be answered from its notification.
                 if (app == "whatsapp" && notificationReplyTarget(app, who) != null) candidate(who, "", "notification", app)
+                else if (pick.closest.isNotEmpty()) res(
+                    false,
+                    "I couldn't find \"$who\" in your contacts. Did you mean ${pick.closest.joinToString(" or ")}?",
+                    "not_found",
+                ).apply { put("names", JSONArray(pick.closest)) }
                 else res(false, "I couldn't find \"$who\" in your contacts.", "not_found")
             }
         }
     }
 
-    private fun contactRows(ctx: Context, query: String): List<DirectMatch.PhoneRow> {
+    /**
+     * Every contact with a number. Matching is done in DirectMatch, not by the provider's
+     * `LIKE '%name%'`: that needed the name as typed, in order and spelt the same, so
+     * "Sharma Rahul", "mom" for "Mummy ❤️" or "Jose" for "José" found nobody.
+     */
+    private fun contactRows(ctx: Context): List<DirectMatch.PhoneRow> {
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
@@ -590,11 +607,11 @@ internal object DirectActions {
         ctx.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             projection,
-            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-            arrayOf("%${query.trim()}%"),
+            null,
+            null,
             null,
         )?.use { c ->
-            while (c.moveToNext() && rows.size < 200) {
+            while (c.moveToNext() && rows.size < MAX_CONTACT_ROWS) {
                 rows += DirectMatch.PhoneRow(
                     contactId = c.getLong(0),
                     name = c.getString(1).orEmpty(),
@@ -632,6 +649,22 @@ internal object DirectActions {
         else -> app.replaceFirstChar { it.titlecase(Locale.ROOT) }
     }
 
+    /** Android's own check (it knows the SIM's and the country's numbers), backed by the
+     *  well-known list where telephony can't answer: no SIM, a tablet, the service down. */
+    private fun isEmergencyNumber(ctx: Context, number: String): Boolean {
+        if (DirectMatch.isWellKnownEmergencyNumber(number)) return true
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ctx.getSystemService(TelephonyManager::class.java)?.isEmergencyNumber(number) == true
+            } else {
+                @Suppress("DEPRECATION")
+                PhoneNumberUtils.isEmergencyNumber(number)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** The number as WhatsApp's click-to-chat wants it: country code + digits, no "+". */
     private fun internationalDigits(ctx: Context, number: String): String? {
         val tm = ctx.getSystemService(TelephonyManager::class.java)
@@ -664,8 +697,9 @@ internal object DirectActions {
         }
         val tapped = svc.clickInApp(pkg, "send", "Send", 6_000)
         val sent = tapped && waitFor(2_000) {
+            // No box read (another window in front) proves nothing: only an emptied box is sent.
             val box = svc.textInApp(pkg, "entry")
-            box == null || !box.contains(text.take(24))
+            box != null && !box.contains(text.take(24))
         }
         runBlocking { NativeOperator.bringToFront(act) }
         return when {
@@ -724,6 +758,16 @@ internal object DirectActions {
     private fun call(act: Activity, name: String, number: String): JSObject {
         if (number.isBlank()) return res(false, "I don't have a phone number for $name.", "not_found")
         val tel = Uri.fromParts("tel", number, null)
+        // Android lets only the person start an emergency call: ACTION_CALL from an app is
+        // turned into the dialer with the number typed, and nothing rings. Saying "Calling"
+        // then would be false exactly when it matters most, so open the dialer and say so.
+        if (isEmergencyNumber(act, number)) {
+            return if (open(act, Intent(Intent.ACTION_DIAL, tel))) {
+                res(false, "I've opened the dialer with $number. Tap Call to connect: Android only lets you start an emergency call yourself.", "dial_only")
+            } else {
+                res(false, "No phone app would open $number. Dial it yourself now.", "unsupported")
+            }
+        }
         if (granted(act, android.Manifest.permission.CALL_PHONE)) {
             return if (open(act, Intent(Intent.ACTION_CALL, tel))) res(true, "Calling $name.")
             else res(false, "The phone app wouldn't start the call.")

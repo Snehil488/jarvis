@@ -193,6 +193,7 @@ class WakeWordService : Service() {
         onDetected = { _ ->
             wakeSeq.incrementAndGet()
             playWakeCue(applicationContext)
+            AssistInbox.surfaceForWake(applicationContext)
             onDetected?.invoke()
         },
         // Arrives once the command after its detection has ended (or the engine stops), for
@@ -278,7 +279,10 @@ class WakeWordService : Service() {
             onStartResult = null
             cb?.invoke(true, null)
         }
-        return START_STICKY
+        // Not sticky: a restart after the process dies would come up in the background,
+        // where Android gives a microphone service no mic, showing "listening" for
+        // nothing. JS starts it again when JARVIS is opened (wakeword.ts).
+        return START_NOT_STICKY
     }
 
     private fun startForegroundCompat() {

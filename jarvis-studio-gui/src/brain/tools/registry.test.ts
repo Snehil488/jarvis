@@ -7,11 +7,17 @@ import {
   DEVICE_ACTIONS,
   FROM_PC_TOOLS,
   groupsFor,
+  recentToolGroups,
   LOAD_TOOLS,
   requestedGroups,
   TOOL_GROUPS,
+  TOOLS,
   turnPalette,
 } from "./registry";
+import { ROUTED_TYPES } from "./dispatch";
+import { NATIVE_TOOLS } from "./availability";
+import { hasSideEffect, repeatsUncertain } from "./operations";
+import { activityToolName, toolActivity } from "../toolActivity";
 import kotlin from "../../../src-tauri/tauri-plugin-phone/android/src/main/java/DirectActions.kt?raw";
 
 describe("toSpec", () => {
@@ -91,6 +97,10 @@ describe("capabilitiesFor", () => {
   });
   it("advertises the implemented Tavily search path even without a Gemini key", () => {
     const palette = toolPalette({ tier: "groq", model: "m", keys: { groq: ["g"], tavily: ["t"] } });
+    expect(palette.some((t) => t.name === "web_search")).toBe(true);
+  });
+  it("advertises the Keenable search path even without a Gemini or Tavily key", () => {
+    const palette = toolPalette({ tier: "groq", model: "m", keys: { groq: ["g"], keenable: ["k"] } });
     expect(palette.some((t) => t.name === "web_search")).toBe(true);
   });
   it("advertises web_search for a groq tier holding a Gemini key", () => {
@@ -220,9 +230,11 @@ describe("tool groups", () => {
   const full = toolPalette(cfg, { pcPaired: true, tvPaired: true });
   const names = (d: Array<{ name: string }>) => d.map((t) => t.name);
 
-  it("every grouped tool is a real tool", () => {
-    for (const [g, { tools }] of Object.entries(TOOL_GROUPS)) {
-      for (const t of tools) expect(names(full), `${g} lists ${t}`).toContain(t);
+  it("every group holds tools, and each is in the palette", () => {
+    for (const g of Object.keys(TOOL_GROUPS)) {
+      const members = TOOLS.filter((t) => t.group === g).map((t) => t.name);
+      expect(members.length, g).toBeGreaterThan(0);
+      for (const t of members) expect(names(full), `${g} holds ${t}`).toContain(t);
     }
   });
 
@@ -238,12 +250,50 @@ describe("tool groups", () => {
   it("the request's words preload their group", () => {
     expect(names(turnPalette(full, groupsFor("make the theme red")))).toContain("customize_screen");
     expect(names(turnPalette(full, groupsFor("what's on my agenda")))).toContain("manage_schedule");
+    // Each needed a load_tools round first (sweep 2026-12-03).
+    for (const said of ["stop the timer", "snooze", "how much time left on my timer"])
+      expect(names(turnPalette(full, groupsFor(said))), said).toContain("manage_clock");
+    for (const said of ["am I free on Saturday afternoon", "what do I have this week"])
+      expect(names(turnPalette(full, groupsFor(said))), said).toContain("manage_schedule");
+    // Setting one stays on the core palette alone.
+    expect(groupsFor("set a timer for 10 minutes").has("planner")).toBe(false);
     expect(names(turnPalette(full, new Set(Object.keys(TOOL_GROUPS))))).not.toContain(LOAD_TOOLS);
+  });
+
+  it("offers the editor only through load_tools, never from the request's words", () => {
+    expect(groupsFor("edit my document, change the second line of the essay")).not.toContain(
+      "editor",
+    );
+    const turn = turnPalette(full, groupsFor("edit my notes"));
+    expect(names(turn)).not.toContain("edit_artifact");
+    expect(JSON.stringify(turn)).toContain("editor = the editor");
+    expect(names(turnPalette(full, new Set(requestedGroups({ groups: "editor" }))))).toContain(
+      "edit_artifact",
+    );
   });
 
   it("reads groups from a list or a comma string", () => {
     expect(requestedGroups({ groups: "files, hud" })).toEqual(["files", "hud"]);
     expect(requestedGroups({ groups: ["places", "bogus"] })).toEqual(["places"]);
+  });
+});
+
+describe("recentToolGroups", () => {
+  it("reads the last two answers' saved calls, so a follow-up after a restart keeps its tools", () => {
+    const answer = (...names: string[]) => ({
+      role: "assistant" as const,
+      content: "done",
+      trace: names.map((name) => ({ name, args: {}, ok: true, summary: "ok" })),
+    });
+    const history = [
+      answer("set_alarm"),
+      { role: "user" as const, content: "make me a tip calculator" },
+      answer("make_artifact"),
+      { role: "user" as const, content: "thanks" },
+      answer(),
+    ];
+    expect(recentToolGroups(history)).toEqual(["create"]);
+    expect(recentToolGroups([...history, answer(), answer()])).toEqual([]);
   });
 });
 
@@ -265,5 +315,73 @@ describe("FROM_PC_TOOLS (what a command from the paired PC may use)", () => {
       "remember_fact",
     ];
     for (const t of never) expect(FROM_PC_TOOLS.has(t), t).toBe(false);
+  });
+});
+
+// A tool is one definition (definitions/), but what it does is its spec type's handler
+// (dispatch.ts ROUTES) and how its effect is classified is the Rust core's. Nothing types
+// those against each other, so a tool added in one place and not the others is caught here.
+describe("every tool definition", () => {
+  const cfg = { tier: "gemini" as const, model: "", keys: { gemini: ["k"] } };
+
+  it("has a unique name and declares every parameter it requires", () => {
+    const names = TOOLS.map((t) => t.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const tool of TOOLS)
+      for (const p of tool.required ?? [])
+        expect(Object.keys(tool.params ?? {}), `${tool.name}.${p}`).toContain(p);
+  });
+
+  it("lowers to a spec type the dispatcher has a handler for", () => {
+    for (const tool of TOOLS) expect(ROUTED_TYPES.has(toSpec(tool.name).type), tool.name).toBe(true);
+  });
+
+  it("only the HUD's own buttons use the spec types no tool lowers to", () => {
+    const lowered = new Set(TOOLS.map((t) => toSpec(t.name).type));
+    expect([...ROUTED_TYPES].filter((t) => !lowered.has(t)).sort()).toEqual([
+      "agenda",
+      "power",
+      "record",
+      "system",
+    ]);
+  });
+
+  it("is shown, and gated, under its own name: the core's spec → tool table reverses each lowering", () => {
+    // Two tools are a fixed call of another's spec type, so they read back as that tool.
+    const presets: Record<string, string> = {
+      clear_conversation: "control_interface",
+      pc_screenshot: "pc_task",
+    };
+    for (const tool of TOOLS)
+      expect(activityToolName(toSpec(tool.name)), tool.name).toBe(presets[tool.name] ?? tool.name);
+  });
+
+  it("has a title in the chat's activity table", () => {
+    for (const tool of TOOLS)
+      expect(toolActivity(tool.name).title, tool.name).not.toBe("Unrecognized tool");
+  });
+
+  it("is classified by the core: a read, or an effect whose repeat it can recognise", () => {
+    // An unknown spec type is an effect the core can't describe, refused after any
+    // unconfirmed step: add it to `has_side_effect`'s reads or to `effect_target`.
+    for (const tool of TOOLS) {
+      const spec = toSpec(tool.name);
+      if (hasSideEffect(spec)) expect(repeatsUncertain([], spec), tool.name).toBe(false);
+    }
+  });
+
+  it("offers native tools only where the Android app runs", () => {
+    expect(NATIVE_TOOLS).toEqual(TOOLS.filter((t) => t.native).map((t) => t.name));
+    expect(NATIVE_TOOLS).toEqual(expect.arrayContaining(["phone_task", "set_alarm", "send_message"]));
+    expect(NATIVE_TOOLS).not.toContain("web_search");
+  });
+
+  it("builds fresh declarations: changing one doesn't change the next palette", () => {
+    const first = toolPalette(cfg);
+    const before = JSON.stringify(toolPalette(cfg));
+    const alarm = first.find((t) => t.name === "set_alarm")!;
+    alarm.parameters!.properties.hour!.description = "changed";
+    alarm.parameters!.required!.push("label");
+    expect(JSON.stringify(toolPalette(cfg))).toBe(before);
   });
 });

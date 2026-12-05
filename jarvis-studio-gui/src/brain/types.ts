@@ -23,12 +23,21 @@ export interface ChatMessage {
   toolCalls?: ToolCall[];
   /** For multimodal input — array of base64 JPEG images. */
   images?: string[];
+  /** For role:"user" — a document the user attached (a PDF, base64), for providers that
+   *  read documents (Gemini). Others refuse the request rather than drop it. */
+  docs?: Array<{ mime: string; data: string }>;
   /** For role:"user" — what the chat shows when it isn't what the model got (a routine
    *  run sends its steps but reads "Run bedtime"). Providers never send it. */
   display?: string;
+  /** For role:"assistant" in saved history — the calls behind this answer. index.ts
+   *  replays them as calls and results; providers never read this field. */
+  trace?: ToolTrace[];
   /** Local transcript binding only. Removed by MemoryStore.recentTurns before inference. */
   uiId?: string;
   uiPending?: boolean;
+  /** Someone else's words (a WhatsApp contact, a PC relay) or the reply to them: shown in
+   *  the chat, never given to a later turn's model or to the memory digest. */
+  external?: boolean;
 }
 
 /** A function/tool call emitted by the model. */
@@ -40,12 +49,17 @@ export interface ToolCall {
   /** A malformed provider payload must reach validation, never become default arguments. */
   argumentError?: string;
   /**
-   * Gemini 2.5+ "thinking" models attach this to functionCall parts; it must be
-   * echoed back verbatim on the same part when the call is replayed in a later
-   * turn's history, or Vertex/Gemini reject the request with a 400 ("missing a
-   * thought_signature"). Absent for models that don't use extended thinking.
+   * Gemini's thought signature: 3.x (and 2.5 while thinking) puts one on the first
+   * functionCall part of each step. Within the current turn (everything after the last
+   * user message with text, so the later rounds of the same request) Gemini 3 400s on a
+   * step whose first call lacks one, and a signature is only valid for the model that made
+   * it: `gemini.ts` echoes it on the same part to that model, and sends Google's bypass
+   * value instead for a call another model made (`model`). Saved history keeps none.
    */
   thoughtSignature?: string;
+  /** The model that made this call (the route's model id), set by the provider that
+   *  parsed it: Gemini's body builder needs to know whose thought signature it holds. */
+  model?: string;
 }
 
 /**
@@ -89,7 +103,17 @@ export interface ActionSpec {
 }
 
 /** What a dispatched action returns. The spoken reply is built from `summary`. */
+/** One call a past turn made, kept with its answer (ChatMessage.trace). */
+export interface ToolTrace {
+  name: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  summary: string;
+}
+
 export interface ToolResult {
+  /** The call that produced this result (loop.ts), for the saved conversation trace. */
+  call?: { name: string; args: Record<string, unknown> };
   /** Validated, provider-neutral handover; never inferred from assistant prose. */
   result?: import("./results").AgentResult;
   ok: boolean;
