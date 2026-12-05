@@ -201,6 +201,15 @@ export function learnLimit(
   return learned;
 }
 
+/** False when the provider has told us this model's per-minute token ceiling and the
+ *  request alone is bigger than it: no wait makes it fit, so it is skipped rather than sent
+ *  (Groq 413'd the same oversized chat prompt on two models in a row, 2026-12-01). */
+export function fits(route: Route, estTokens: number): boolean {
+  ensureLoaded();
+  const tpm = learnedLimits(route).tpm;
+  return tpm == null || estTokens <= tpm;
+}
+
 export function learnedLimits(route: Route): Record<string, number> {
   const pairs = coreCall<Array<[string, number]>>(
     "routing.quota_learned_limits",
@@ -218,6 +227,8 @@ export interface BenchOpts {
   /** False for failures carrying no quota information (timeout, 5xx, transport).
    *  Those get the short fixed bench and never advance the ladder. */
   quotaSignal?: boolean;
+  /** The provider answered 503 (overloaded): a longer first bench than a timeout gets. */
+  overloaded?: boolean;
   /** Force a specific bench, for failures the ladder's reasoning doesn't fit
    *  (a rejected key, a model that no longer exists). */
   durationMs?: number;

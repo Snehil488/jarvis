@@ -173,7 +173,42 @@ export function routesFor(
       routes.push({ provider, model, keyIndex });
     }
   }
+  // Speed over smartness for ordinary turns: the quality ranking would otherwise put a
+  // string of slow free Gemini models ahead of Groq (2026-11-30: 5-8s per call on
+  // Auto, ~1s once Groq was pinned). A stable partition keeps every other route behind
+  // the lane, so a failing fast model still falls through to the smarter ones. Hard
+  // turns and an explicit model/provider choice keep their own order.
+  if (cfg.autoModel && scope === "auto" && requestedClass !== "very-smart") {
+    return speedLane(routes);
+  }
   return routes;
+}
+
+/**
+ * Providers whose models answer in about a second, fastest first — measured on the S20 FE
+ * 2026-11-30 (0.3-0.7s Groq, 0.7-1.0s NVIDIA nemotron-3.5-lightning, ~0.8s Cloudflare
+ * glm-4.7-flash). Only each provider's first few models count: past those it is the
+ * provider's slow tail, which stays behind the lane with everything else.
+ */
+const SPEED_LANE = ["groq", "nvidia", "cloudflare"] as const;
+const LANE_MODELS_PER_PROVIDER = 2;
+
+function speedLane(routes: quota.Route[]): quota.Route[] {
+  const lane: quota.Route[] = [];
+  for (const provider of SPEED_LANE) {
+    const models: string[] = [];
+    for (const r of routes) {
+      if (r.provider !== provider) continue;
+      if (!models.includes(r.model)) {
+        if (models.length >= LANE_MODELS_PER_PROVIDER) continue;
+        models.push(r.model);
+      }
+      lane.push(r);
+    }
+  }
+  if (!lane.length) return routes;
+  const inLane = new Set(lane);
+  return [...lane, ...routes.filter((r) => !inLane.has(r))];
 }
 
 /** routesFor() minus what we already know is spent. Empty means genuinely

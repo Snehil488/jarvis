@@ -23,6 +23,7 @@ import ControlOverlay from "./components/ControlOverlay";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { isMobileViewport } from "./utils/isMobileViewport";
 import { initCore } from "./brain/core";
+import { installLogBridge } from "./brain/platform/logBridge";
 import "./index.css";
 import "./hud/chat.css";
 import "./ui.css";
@@ -49,6 +50,9 @@ const windowLabel = isMobileViewport()
       : forceOverlay
         ? "overlay"
         : (window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label ?? "main");
+
+// Tagged [route]/[perf]/[turn] console lines also go to logcat (tag JarvisJS) on the phone.
+if (isMobileViewport()) installLogBridge();
 
 const root =
   windowLabel === "overlay" ? (

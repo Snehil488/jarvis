@@ -53,6 +53,8 @@ const PROVIDER_NAME = {
   groq: "Groq",
   openrouter: "OpenRouter",
   nvidia: "NVIDIA NIM",
+  cloudflare: "Cloudflare Workers AI",
+  zai: "Z.ai",
   mistral: "Mistral",
   offline: "Offline",
 };
@@ -402,6 +404,8 @@ export default function Settings({
   const [openrouterKey, setOpenrouterKey] = useState("");
   const [mistralKey, setMistralKey] = useState("");
   const [nvidiaKey, setNvidiaKey] = useState("");
+  const [cloudflareKey, setCloudflareKey] = useState("");
+  const [zaiKey, setZaiKey] = useState("");
   const [tavilyKey, setTavilyKey] = useState("");
   const [keenableKey, setKeenableKey] = useState("");
   const [elevenKey, setElevenKey] = useState("");
@@ -518,6 +522,8 @@ export default function Settings({
     if (openrouterKey.trim()) cfg.openrouter_api_key = openrouterKey.trim();
     if (mistralKey.trim()) cfg.mistral_api_key = mistralKey.trim();
     if (nvidiaKey.trim()) cfg.nvidia_api_key = nvidiaKey.trim();
+    if (cloudflareKey.trim()) cfg.cloudflare_api_key = cloudflareKey.trim();
+    if (zaiKey.trim()) cfg.zai_api_key = zaiKey.trim();
     if (tavilyKey.trim()) cfg.tavily_api_key = tavilyKey.trim();
     if (keenableKey.trim()) cfg.keenable_api_key = keenableKey.trim();
     if (elevenKey.trim()) cfg.elevenlabs_api_key = elevenKey.trim();
@@ -699,7 +705,7 @@ export default function Settings({
   // the model list is exactly what those keys reach (sysInfo.reachable_models). An
   // option's value carries its provider ("groq::llama-…"): the same id can be
   // served by two providers, and picking a model picks its provider too.
-  const keyedProviders = ["gemini", "vertex", "groq", "openrouter", "nvidia", "mistral"].filter(
+  const keyedProviders = ["gemini", "vertex", "groq", "openrouter", "nvidia", "cloudflare", "zai", "mistral"].filter(
     (p) => (p === "vertex" ? sysInfo.has_vertex_sa : sysInfo[`has_${p}_key`]),
   );
   const reachable = (sysInfo.reachable_models || []).filter(
@@ -753,7 +759,7 @@ export default function Settings({
               <option value={providerMode}>{providerName} (no key)</option>
             )}
           </select>
-          {["openrouter", "nvidia", "mistral"].includes(providerMode) && (
+          {["openrouter", "nvidia", "cloudflare", "zai", "mistral"].includes(providerMode) && (
             <Warn>
               {providerName}&apos;s free models run on shared capacity and are often busy, so
               replies can be slow or fail.
@@ -901,6 +907,8 @@ export default function Settings({
           {[
             ["OpenRouter", "openrouter", openrouterKey, setOpenrouterKey, "sk-or-…"],
             ["NVIDIA NIM", "nvidia", nvidiaKey, setNvidiaKey, "nvapi-…"],
+            ["Cloudflare Workers AI", "cloudflare", cloudflareKey, setCloudflareKey, "accountId:apiToken"],
+            ["Z.ai", "zai", zaiKey, setZaiKey, "Z.ai API key"],
             ["Mistral", "mistral", mistralKey, setMistralKey, "Mistral API key"],
           ].map(([label, id, value, set, hint]) => (
             <KeyField
@@ -1657,6 +1665,8 @@ export default function Settings({
         "gemini_key",
         "openrouter_key",
         "nvidia_key",
+        "cloudflare_key",
+        "zai_key",
         "mistral_key",
         "tavily_key",
         "keenable_key",
@@ -1711,7 +1721,7 @@ export default function Settings({
         desc: IS_MOBILE
           ? "Credentials for model providers. Encrypted on this phone."
           : "Credentials for model providers and services.",
-        words: "groq gemini openrouter nvidia mistral tavily keenable credentials",
+        words: "groq gemini openrouter nvidia cloudflare zai mistral tavily keenable credentials",
         value: keyCount ? `${keyCount} connected` : "None",
         tone: keyCount ? "on" : "warn",
         body: keysPage,

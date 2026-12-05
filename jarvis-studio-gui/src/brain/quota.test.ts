@@ -58,6 +58,11 @@ describe("bench ladder", () => {
     expect(quota.bench(R)).toBe(2 * quota.MINUTE);
   });
 
+  it("benches a 503 for a minute first, then climbs the same short ladder", () => {
+    const got = Array.from({ length: 4 }, () => quota.bench(R, { quotaSignal: false, overloaded: true }));
+    expect(got).toEqual([60_000, 2 * quota.MINUTE, 10 * quota.MINUTE, 10 * quota.MINUTE]);
+  });
+
   it("backs off a route that keeps timing out, but never onto the day ladder", () => {
     // A slow answer must not quarantine a healthy route for a day; a route that
     // times out again and again must not cost every turn its full timeout either.

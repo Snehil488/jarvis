@@ -7,6 +7,8 @@ export const CONFIG_SECRET_FIELDS = [
   "openrouterKey",
   "mistralKey",
   "nvidiaKey",
+  "cloudflareKey",
+  "zaiKey",
   "tavilyKey",
   "keenableKey",
 ] as const;

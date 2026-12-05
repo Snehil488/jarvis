@@ -100,6 +100,12 @@ describe("commandAfterWake", () => {
     expect(commandAfterWake("Hey Jarvis.")).toBe("");
   });
 
+  it("hears 'Tarvis' as the wake phrase and keeps the command after the last one", () => {
+    expect(commandAfterWake("Hey Tarvis, hey Tarvis, what is Nifty 50's status today?")).toBe(
+      "what is Nifty 50's status today?",
+    );
+  });
+
   it("is null when the clip has no wake phrase — a false wake", () => {
     expect(commandAfterWake("you know how it got one task down to 8 seconds")).toBeNull();
     expect(commandAfterWake("my Jarvis app is fast")).toBeNull();
@@ -142,6 +148,8 @@ describe("heardWakePhrase", () => {
       "Hey Jervis",
       "Hey Javis",
       "Hey Travis",
+      // Live 2026-12-01: "Hey Jarvis, what is Nifty 50's status" came back as this.
+      "Hey Tarvis, hey Tarvis, what is Nifty 50's status today?",
       "so anyway. Hey JARVIS",
       // Live 2026-09-27, a spoken "Hey Jarvis" came back as these:
       "Kay Jarvis.",
@@ -321,7 +329,7 @@ describe("polling", () => {
     (l as unknown as { lastSeq: number }).lastSeq = 4;
     answer({ seq: 5, listening: true, preRoll: "UklGRg==" });
     await first;
-    expect(onWake).toHaveBeenCalledWith({ wav: "UklGRg==", speech: true });
+    expect(onWake).toHaveBeenCalledWith({ wav: "UklGRg==", speech: true, followUp: false });
   });
 
   it("gives up on a poll the bridge never answered", async () => {

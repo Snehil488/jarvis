@@ -82,6 +82,19 @@ describe("model pickers", () => {
     ]);
   });
 
+  it("leads with the measured-fast NVIDIA model when it is listed", () => {
+    const picks = pickNvidia({
+      data: [
+        { id: "nvidia/nemotron-3.5-lightning-30b-a3b" },
+        { id: "meta/llama-3.3-70b-instruct" },
+      ],
+    });
+    expect(picks[0]).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
+    expect(pickNvidia({ data: [{ id: "meta/llama-3.3-70b-instruct" }] })).not.toContain(
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
+    );
+  });
+
   it("leads with the one NVIDIA model a free key could call, though its name is filtered", () => {
     // 2026-09-23: every listed pick 404'd or timed out; nemotron-3-nano-omni answered.
     const picks = pickNvidia({ data: [{ id: "nvidia/llama-3.1-nemotron-70b-instruct" }] });

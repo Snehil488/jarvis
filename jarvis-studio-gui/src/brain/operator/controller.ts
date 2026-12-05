@@ -69,6 +69,8 @@ export interface NativeRoute {
   maxTokensField?: "max_completion_tokens" | "max_tokens";
   /** openai format: send reasoning_effort with this value (Groq gpt-oss/qwen only). */
   reasoningEffort?: string;
+  /** openai format: extra body fields merged into the request (thinking off, …). */
+  extraBody?: Record<string, unknown>;
 }
 
 /** A route the native ladder benched mid-task — fed back to the brain's quota table. */

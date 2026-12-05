@@ -22,13 +22,15 @@ import {
   isModelGone,
   isRateLimitSignal,
   isRetryable,
+  isTransportFailure,
   limitWindow,
+  logDetail,
   ProviderError,
   retiredModelReplacement,
 } from "./errorClass";
 import { recordRemap } from "./modelRemap";
 import { markModelDead } from "./providers/catalog";
-import { EXTRA_PROVIDERS, isCompatProvider } from "./providers/openaiCompat";
+import { EXTRA_PROVIDERS, atCapacity, isCompatProvider } from "./providers/openaiCompat";
 import { markNoTools } from "./modelRanker";
 import { markWarm, warmRoutes } from "./providers/preconnect";
 import { coreCall } from "./core";
@@ -47,8 +49,9 @@ export class ExhaustedError extends Error {
 
 /**
  * Take a failed route out of rotation. Returns true when the failure is
- * MODEL-level (404), so the caller skips that model's sibling keys rather than
- * burning one attempt per key on a route that cannot work for any of them.
+ * MODEL-level (404, or a request that never got an answer), so the caller skips that
+ * model's sibling keys rather than burning one attempt per key on a route that cannot
+ * work for any of them.
  */
 function benchRoute(route: quota.Route, err: unknown): boolean {
   const detail = err instanceof ProviderError ? err.detail : String((err as Error)?.message ?? err);
@@ -69,6 +72,7 @@ function benchRoute(route: quota.Route, err: unknown): boolean {
   const held = quota.bench(route, {
     retryAfterMs: err instanceof ProviderError ? err.retryAfterMs : null,
     quotaSignal: isRateLimitSignal(err),
+    overloaded: err instanceof ProviderError && err.status === 503,
     window: limitWindow(err),
     // A rejected key or a missing model won't come back within a cooldown, and
     // re-trying it every 90s just wastes the user's turns. Saving keys in
@@ -77,14 +81,18 @@ function benchRoute(route: quota.Route, err: unknown): boolean {
   });
   console.warn(
     `[route] ${route.provider}/${route.model}#${route.keyIndex} benched ${quota.formatEta(held)}`,
-    detail.slice(0, 160),
+    logDetail(detail),
   );
   // A pooled provider's model that 404s is listed but not callable with this key —
   // swap in the next discovered candidate rather than losing the provider for a day.
   if (isModelGone(err) && (EXTRA_PROVIDERS as readonly string[]).includes(route.provider)) {
     markModelDead(route.provider, route.model);
   }
-  return isModelGone(err);
+  // A stall is remembered as slowness, so the next turn tries the other routes first
+  // instead of paying the same wait again (fastFirst).
+  const stalled = isTransportFailure(err);
+  if (stalled) noteLatency(route, SLOW_ROUTE_MS + 1);
+  return isModelGone(err) || stalled;
 }
 
 /**
@@ -114,6 +122,9 @@ export type RouteEvent = "request" | "fallback" | "hedge";
 export interface AskOpts {
   maxOutputTokens?: number;
   disableThinking?: boolean;
+  /** The fast model got this turn wrong (an invalid tool call, or an unbacked "done"):
+   *  route it as a hard turn, so the speed lane steps aside for a stronger model. */
+  escalate?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
   onRouteEvent?: (event: RouteEvent) => void;
@@ -198,7 +209,11 @@ export async function chatOverLadder(
   // actual user request rather than classifying raw tool output as a new task.
   const userText = [...convo].reverse().find((m) => m.role === "user")?.content ?? "";
   // The class also picks the smart-routing tier for a pinned model's fallbacks.
-  const requestedClass = opts?.disableThinking ? "dumb" : taskModelClass(userText);
+  const requestedClass = opts?.escalate
+    ? "very-smart"
+    : opts?.disableThinking
+      ? "dumb"
+      : taskModelClass(userText);
   const thinking = opts?.capThinking ? chatThinking(requestedClass) : undefined;
   // Both user attachments and tool screenshots must reach a client that sends pixels.
   // Keep the restriction for every round, fallback and hedge carrying those images.
@@ -275,6 +290,7 @@ export async function chatOverLadder(
           !skipModels.has(r.model) &&
           !downThisPass.has(r.model) &&
           !busy.has(r.model) &&
+          !atCapacity(r.provider) &&
           quota.usable(r),
       );
       return i < 0 ? undefined : queue.splice(i, 1)[0];
@@ -462,8 +478,9 @@ export async function chatOverLadder(
 }
 
 /** When a chat call hasn't answered by then, a second model is asked in parallel. Typical
- *  turns answer in 1.5–2.5s (measured 2026-09-26). */
-const HEDGE_AFTER_MS = 6_000;
+ *  turns answer in 1.5–2.5s (measured 2026-09-26); 6s left a stalled route holding the
+ *  turn for 5-8s on 2026-11-30. */
+const HEDGE_AFTER_MS = 2_500;
 
 /** An AbortController that also aborts when `parent` does. */
 function linkedAbort(parent?: AbortSignal): AbortController {

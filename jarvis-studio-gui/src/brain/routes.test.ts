@@ -106,6 +106,44 @@ describe("Provider scope", () => {
     expect(p).toEqual(expect.arrayContaining(["groq", "gemini", "openrouter"]));
   });
 
+  it("Auto on Auto puts Groq ahead of slower providers on ordinary turns, keeping them as fallbacks", () => {
+    for (const cls of ["dumb", "smart"] as const) {
+      const p = routesFor(both({ providerScope: "auto" }), cls).map((r) => r.provider);
+      const lastGroq = p.lastIndexOf("groq");
+      expect(p[0]).toBe("groq");
+      expect(p.slice(0, lastGroq + 1).every((x) => x === "groq")).toBe(true);
+      expect(p.slice(lastGroq + 1)).toContain("gemini");
+    }
+  });
+
+  it("orders the speed lane Groq, then NVIDIA, then Cloudflare, ahead of Gemini", () => {
+    setCatalog({
+      nvidia: ["nvidia/nemotron-3.5-lightning-30b-a3b", "slow/nvidia-model", "slower/nvidia-model"],
+      cloudflare: ["@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"],
+      openrouter: ["qwen/qwen3.8-27b:free"],
+    });
+    const c = both({
+      providerScope: "auto",
+      keys: { groq: ["g"], gemini: ["a"], nvidia: ["n"], cloudflare: ["c"], openrouter: ["o"] },
+    });
+    const r = routesFor(c, "smart");
+    const order = [...new Set(r.map((x) => x.provider))];
+    expect(order.slice(0, 3)).toEqual(["groq", "nvidia", "cloudflare"]);
+    expect(order.indexOf("gemini")).toBeGreaterThan(2);
+    expect(r.find((x) => x.provider === "nvidia")?.model).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
+    expect(r.find((x) => x.provider === "cloudflare")?.model).toBe("@cf/zai-org/glm-4.7-flash");
+    // Everything outside the lane (Gemini, OpenRouter) waits behind it, still reachable.
+    const laneEnd = r.map((x) => x.provider).lastIndexOf("cloudflare");
+    expect(r.slice(laneEnd + 1).map((x) => x.provider)).toEqual(
+      expect.arrayContaining(["gemini", "openrouter"]),
+    );
+  });
+
+  it("a picked model is never reordered by the speed lane", () => {
+    const r = routesFor(both({ autoModel: false, model: "gemini-3.5-flash" }), "smart");
+    expect(r[0]?.provider).toBe("gemini");
+  });
+
   it("a picked model on a provider falls back to that provider's others first", () => {
     const r = routesFor(
       both({ providerScope: "groq", autoModel: false, model: "llama-3.3-70b-versatile" }),

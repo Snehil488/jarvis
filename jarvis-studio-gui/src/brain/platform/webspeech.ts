@@ -49,7 +49,7 @@ export function speechWasStopped(): boolean {
 
 /** A reply that hands the turn back to the user: its last sentence is a question. */
 export function endsWithQuestion(text: string): boolean {
-  return /[?？]\s*["'”’)\]]*\s*$/.test(stripMarkdownForSpeech(text || ""));
+  return /[?？][\s"'”’)\]\p{Extended_Pictographic}\uFE0F]*$/u.test(stripMarkdownForSpeech(text || ""));
 }
 
 /** Bumped by every stop() (and every speak()). A STOP that lands while the native speak

@@ -19,7 +19,12 @@
 import { coreCall } from "../core";
 import { platformFetch } from "../tools/httpClient";
 import { makeKV, readJson, writeJson, type KV } from "../memory/store";
-import { EXTRA_PROVIDERS, OPENAI_COMPAT, type ExtraProviderId } from "./openaiCompat";
+import {
+  EXTRA_PROVIDERS,
+  OPENAI_COMPAT,
+  type CompatPreset,
+  type ExtraProviderId,
+} from "./openaiCompat";
 import { recordDiscovered } from "../modelRanker";
 
 const STORAGE_KEY = "jarvis.catalog.v1";
@@ -94,6 +99,13 @@ export async function refreshCatalog(
     EXTRA_PROVIDERS.map(async (provider) => {
       const key = (keys[provider] || "").split(/[\n,]/)[0]?.trim();
       if (!key) return;
+      // No usable listing (Cloudflare's isn't OpenAI-shaped; Z.ai's omits its free models):
+      // the preset names the models, and a retired one 404s into markModelDead.
+      const fixed = (OPENAI_COMPAT[provider] as CompatPreset).staticModels;
+      if (fixed) {
+        next[provider] = fixed;
+        return;
+      }
       try {
         const res = await platformFetch()(OPENAI_COMPAT[provider].modelsUrl, {
           method: "GET",
@@ -168,8 +180,14 @@ export function pickNvidia(json: ModelListing): string[] {
   return coreCall("providers.pick_nvidia", listingFacts(json));
 }
 
+/** Not discovered: these providers name their free models in the preset. */
+const fixedModels = (provider: ExtraProviderId) => () =>
+  (OPENAI_COMPAT[provider] as CompatPreset).staticModels ?? [];
+
 const PICKERS: Record<ExtraProviderId, (json: ModelListing) => string[]> = {
   openrouter: pickOpenRouter,
   mistral: pickMistral,
   nvidia: pickNvidia,
+  cloudflare: fixedModels("cloudflare"),
+  zai: fixedModels("zai"),
 };

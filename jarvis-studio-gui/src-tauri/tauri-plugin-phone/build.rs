@@ -39,6 +39,7 @@ const COMMANDS: &[&str] = &[
     "stop_wake_word",
     "poll_wake_word",
     "listen_now",
+    "log_line",
     "show_stop_overlay",
     "hide_stop_overlay",
     "poll_stop_overlay",

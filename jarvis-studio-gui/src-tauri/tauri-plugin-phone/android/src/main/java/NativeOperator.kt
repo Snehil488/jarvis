@@ -116,6 +116,8 @@ object NativeOperator {
         val maxTokensField: String = "max_completion_tokens",
         /** openai format: a reasoning_effort value, only where the provider takes it. */
         val reasoningEffort: String = "",
+        /** openai format: extra body fields merged in (a JSON object), e.g. thinking off. */
+        val extraBody: JSONObject? = null,
     )
 
     fun parseRoutes(json: String): List<RouteSpec> = runCatching {
@@ -136,6 +138,7 @@ object NativeOperator {
                 o.optString("maxTokensField").takeIf { it in setOf("max_tokens", "max_completion_tokens") }
                     ?: "max_completion_tokens",
                 o.optString("reasoningEffort"),
+                o.optJSONObject("extraBody"),
             )
         }
     }.getOrDefault(emptyList())
@@ -517,8 +520,9 @@ object NativeOperator {
             /** Rough output allowance added to the prompt estimate (maxOutputTokens). */
             private const val OUTPUT_TOKENS = 800
             /** Hedge a call that hasn't answered by then: typical text steps take 1.3–2.5s,
-             *  steps carrying a screenshot 3.5–8s (measured 2026-09-25). */
-            private const val HEDGE_TEXT_MS = 5_000L
+             *  steps carrying a screenshot 3.5–8s (measured 2026-09-25). 5s left a stalled route
+             *  costing 8s a step on 2026-11-30, so text steps hedge at 2.5s. */
+            private const val HEDGE_TEXT_MS = 2_500L
             private const val HEDGE_IMAGE_MS = 10_000L
             /** How often a model call in flight checks STOP (the overlay polls at 250 ms too). */
             private const val STOP_POLL_MS = 250L
@@ -704,6 +708,15 @@ object NativeOperator {
         private fun retryable(status: Int) =
             status == 0 || status >= 500 || status in setOf(400, 401, 403, 404, 408, 409, 410, 413, 422, 429)
 
+        /** A failure body made safe for logcat: no account or key identifiers, one line, capped. */
+        private fun logSafe(detail: String, max: Int): String =
+            detail
+                .replace(Regex("""\borg_[A-Za-z0-9]+"""), "org_...")
+                .replace(Regex("""(?:gsk_|sk-|nvapi-|AIza)[\w-]{8,}"""), "[key]")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .take(max)
+
         private fun bench(i: Int, r: RouteSpec, e: HttpFail) {
             val sameModel = routes.indices.filter { routes[it].model == r.model }
             val forMs = pacer.noteFailure(i, e.status, e.detail, e.retryAfterMs, sameModel)
@@ -715,7 +728,7 @@ object NativeOperator {
                 TAG,
                 "route ${r.provider}/${r.model}#${r.keyIndex} benched $shown: ${e.status} " +
                     "window=${RoutePacer.limitWindow(e.detail)} retryAfter=${e.retryAfterMs} quota=$quota " +
-                    e.detail.replace(Regex("\\s+"), " ").take(240),
+                    logSafe(e.detail, 240),
             )
             onBench(
                 JSONObject()
@@ -793,7 +806,13 @@ object NativeOperator {
                 // An empty 200 is a failed call, not an answer — OpenRouter's free nemotron
                 // returned three in a row (2026-09-23) and each one burned a step as an
                 // "unclear reply" until the task gave up with four routes still untried.
-                if (reply.isEmpty()) throw HttpFail(502, "empty reply: $text", null)
+                if (reply.isEmpty()) {
+                    // Say why, not what the model wrote: the body can carry its reasoning.
+                    val choice = json.optJSONArray("choices")?.optJSONObject(0)
+                    val reasoning = choice?.optJSONObject("message")?.optString("reasoning_content").orEmpty().length
+                    val finish = choice?.optString("finish_reason").orEmpty().ifEmpty { "none" }
+                    throw HttpFail(502, "empty reply (finish_reason=$finish, reasoning_chars=$reasoning)", null)
+                }
                 return reply
             } catch (e: HttpFail) {
                 throw e
@@ -830,6 +849,7 @@ object NativeOperator {
                 .put(r.maxTokensField, 800)
             // Only where the brain says the provider takes it — a plain llama 400s on it.
             if (r.reasoningEffort.isNotEmpty()) body.put("reasoning_effort", r.reasoningEffort)
+            r.extraBody?.let { extra -> extra.keys().forEach { k -> body.put(k, extra.get(k)) } }
             return body
         }
     }

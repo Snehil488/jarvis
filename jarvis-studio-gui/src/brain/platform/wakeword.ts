@@ -19,11 +19,11 @@ const WAKE =
   /\b(?:hey\s+|ok(?:ay)?\s+|hi\s+)?j[ae][rv]+i[s5]h?\b|(?:हे\s+|ओके\s+|हाय\s+)?(?:जार्विस|जर्विस|जारविस|जॉर्विस|जेर्विस|जार्विश|जरविस|जार्विष)/i;
 
 /** "Hey Jarvis" the way a recogniser writes it: a greeting, then the name.
- *  Whisper also spells the name Jervis, Javis, Jarvish or Travis, and hears
+ *  Whisper also spells the name Jervis, Javis, Jarvish, Travis or Tarvis, and hears
  *  "Hey" as "Kay" or "A." (live 2026-09-27), or transcribes it in Devanagari
  *  ("हे जार्विस"). Bare "Jarvis" ("my Jarvis app", "Jarvis is...") doesn't count. */
 const WAKE_PHRASE =
-  /(?:\b(?:hey|hi|hay|hei|ay|eh|kay|ok(?:ay)?|hello|yo)\b[\s,.!-]*|\ba[.,!]\s*)(?:j|ch|tr)[ae]r?v[aeiu][s5]h?\b|(?:हे|हाय|हाए|ओके|अरे)[\s,.!।-]*(?:जार्विस|जर्विस|जारविस|जॉर्विस|जेर्विस|जार्विश|जरविस|जार्विष)/i;
+  /(?:\b(?:hey|hi|hay|hei|ay|eh|kay|ok(?:ay)?|hello|yo)\b[\s,.!-]*|\ba[.,!]\s*)(?:j|ch|tr|t)[ae]r?v[aeiu][s5]h?\b|(?:हे|हाय|हाए|ओके|अरे)[\s,.!।-]*(?:जार्विस|जर्विस|जारविस|जॉर्विस|जेर्विस|जार्विश|जरविस|जार्विष)/i;
 
 export function heardWakePhrase(text: string): boolean {
   return WAKE_PHRASE.test(text);
